@@ -114,22 +114,27 @@ export function runMonteCarloSimulation(inputs: CalculatorInputs): SimulationSum
       ? `${inputs.historicalStartYear}–${inputs.historicalEndYear} Nationwide window (${pool.length} yrs)`
       : 'Full 1975–2025 Nationwide history (50 yrs)';
 
-  // Realistic correlated stock model (calibrated to preserve ~user's long-run stock return):
-  // Only genuine housing crashes (hpiRet < -4%) drag stocks down modestly relative to their baseline return
-  // (e.g. a -6% house crash knocks +8.5% stocks down to ~+1.3%; a -10% crash knocks them to ~-3.5%).
-  // Never wipes out a 15-year dollar-cost-averaging investor below their own cash contributions!
+  // Empirical UK long-horizon mean reversion scaling:
+  // Over 1975–2025 Nationwide history, 5-year CAGR swings wildly (-3.4% to +16.5%),
+  // whereas 20-year CAGR narrows tightly (2.8% to 8.1%, zero nominal losses).
+  // Damping deviations around the user's chosen expected rate by horizon ensures
+  // 5-year holds show realistic crash risk while 20–30 year holds reflect real UK cycle reversion
+  // (instead of artificially stacking five 2008 depressions back-to-back!).
+  const meanReversionScale =
+    H <= 3 ? 1.0 : H <= 6 ? 0.9 : H <= 10 ? 0.65 : H <= 15 ? 0.48 : H <= 20 ? 0.36 : 0.28;
+
+  // Realistic correlated stock model (computed from the EXACT SAME scaled deviations as seq
+  // so average equity return stays tightly anchored at inputs.investmentReturnPct — never inflating to 11%+!):
   const useCorrelatedStocks =
     inputs.enableStockCorrelation && inputs.opportunityMode !== 'savings';
-  const meanShiftPreview = inputs.housePriceGrowthPct - poolMean;
-  const crashDragSum = pool
-    .map((v) => v + meanShiftPreview)
+  const scaledPool = pool.map(
+    (v) => inputs.housePriceGrowthPct + (v - poolMean) * meanReversionScale
+  );
+  const crashDragSum = scaledPool
     .filter((r) => r < -4)
     .reduce((acc, r) => acc + Math.min(20, Math.abs(r * 1.15)), 0);
-  const nonCrashCount = Math.max(1, pool.filter((v) => v + meanShiftPreview >= -4).length);
-  const nonCrashBoost = useCorrelatedStocks ? Math.min(2.5, crashDragSum / nonCrashCount) : 0;
-
-  // Shift historical mean so center aligns with user's expected growth slider
-  const meanShift = inputs.housePriceGrowthPct - poolMean;
+  const nonCrashCount = Math.max(1, scaledPool.filter((r) => r >= -4).length);
+  const nonCrashBoost = useCorrelatedStocks ? Math.min(2.0, crashDragSum / nonCrashCount) : 0;
 
   // For custom regime mode, calibrate growth-year return so overall expected value matches slider
   const crashP = Math.max(0, Math.min(95, inputs.customCrashProbPct)) / 100;
@@ -147,15 +152,6 @@ export function runMonteCarloSimulation(inputs: CalculatorInputs): SimulationSum
   let nominalLossCount = 0;
   let realLossCount = 0;
   let negEquityCount = 0;
-
-  // Empirical UK long-horizon mean reversion scaling:
-  // Over 1975–2025 Nationwide history, 5-year CAGR swings wildly (-3.4% to +16.5%),
-  // whereas 20-year CAGR narrows tightly (2.8% to 8.1%, zero nominal losses).
-  // Damping deviations around the user's chosen expected rate by horizon ensures
-  // 5-year holds show realistic crash risk while 20–30 year holds reflect real UK cycle reversion
-  // (instead of artificially stacking five 2008 depressions back-to-back!).
-  const meanReversionScale =
-    H <= 3 ? 1.0 : H <= 6 ? 0.9 : H <= 10 ? 0.65 : H <= 15 ? 0.48 : H <= 20 ? 0.36 : 0.28;
 
   for (let r = 0; r < runs; r++) {
     const seq: number[] = [];
