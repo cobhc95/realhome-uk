@@ -2152,3 +2152,31 @@ table.heatmap td {
     border: 1px solid #ddd;
   }
 }
+
+.growth-guide {
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.growth-guide p { margin: 6px 0; color: var(--ink-secondary); }
+.guide-frequency { display: flex; align-items: center; gap: 10px; margin: 6px 0; }
+.guide-frequency b { font-size: 24px; color: var(--buy); }
+.guide-track { height: 5px; background: var(--surface-alt); border-radius: 4px; overflow: hidden; }
+.guide-track div { background: var(--buy); height: 100%; }
+.guide-options { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+.guide-options button {
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--ink-secondary);
+  padding: 6px 1px;
+  border-radius: 8px;
+  font-size: 11px;
+  cursor: pointer;
+}
+.guide-options strong { display: block; font-size: 13px; color: var(--ink); }
+.guide-options button:hover, .guide-options button[aria-pressed=true] {
+  border-color: var(--buy);
+  box-shadow: inset 0 0 0 1px var(--buy);
+}
+.growth-guide summary { color: var(--buy); cursor: pointer; }

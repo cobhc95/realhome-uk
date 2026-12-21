@@ -4,7 +4,7 @@ import {
   DEFAULT_HOUSEHOLD_BILLS,
   HISTORICAL_WINDOW_PRESETS,
   REAL_GROWTH_PRESET,
-  cagrBetweenYears,
+  cagrBetweenYears, computeRollingStats,
 } from '../data/ukData';
 import {
   FLAT_GROWTH_PRESETS,
@@ -201,6 +201,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const activeWindowCagr = cagrBetweenYears(inputs.historicalStartYear, inputs.historicalEndYear);
   const isLeasehold = inputs.tenure !== 'freehold_house';
   const isFlat = inputs.tenure === 'leasehold_flat';
+  const history = computeRollingStats(inputs.horizonYears);
+  const beatPct = 100 * history.aboveInflationCount / history.count;
   const isRealGrowth = inputs.housePriceGrowthMode === 'real';
   const convertedGrowth = isRealGrowth ? getNominalHouseGrowthPct(inputs) :
     realRatePct(inputs.housePriceGrowthPct, inputs.generalInflationPct);
@@ -537,7 +539,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onChange={(v) => onChange({ housePriceGrowthPct: Math.max(-20, Math.min(35, v)) })}
               suffix="%"
               sliderMin={-4}
-              sliderMax={10}
+              sliderMax={Math.max(10, inputs.housePriceGrowthPct)}
               sliderStep={0.1}
               inputMin={-20}
               inputMax={35}
@@ -571,6 +573,32 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </button>
             </div>
 
+            <section className="growth-guide" aria-label="Historical growth by holding period">
+              <strong>UK prices over {history.horizonYears} {history.horizonYears === 1 ? 'year' : 'years'}</strong>
+              <div className="guide-frequency" aria-live="polite">
+                <b>{fmtPct(beatPct, 0)}</b>
+                <span>beat inflation<br/>{history.aboveInflationCount} of {history.count} periods</span>
+              </div>
+              <div className="guide-track"><div style={{ width: `${beatPct}%` }} /></div>
+              <p>Annual growth after inflation · 1975–2025</p>
+              <div className="guide-options">
+                {(['p10', 'median', 'p90'] as const).map(key => (
+                  <button type="button" key={key} aria-pressed={inputs.growthGuide === key}
+                    onClick={() => onChange({ growthGuide: key })}>
+                    {key === 'p10' ? 'Low · P10' : key === 'median' ? 'Median' : 'High · P90'}
+                    <strong>{fmtPct(history.real[key], 2, true)}</strong>
+                  </button>
+                ))}
+              </div>
+              <p>Latest {2025 - history.horizonYears}–2025 · <b>{fmtPct(history.real.latest, 2, true)}/yr real</b></p>
+              {inputs.growthGuide === 'manual'
+                ? <p>Choose a rate to follow your stay duration across all properties.</p>
+                : <p>Following the {inputs.growthGuide === 'median' ? 'median' : inputs.growthGuide.toUpperCase()} as duration changes. <button type="button" className="preset-pill" onClick={() => onChange({growthGuide: 'manual'})}>Keep rate fixed</button></p>}
+              <details><summary>How to read this</summary>
+                <p>Each period starts one year later. We compare Nationwide UK prices with ONS CPI over the same years. Half the results fall below the median, about 10% below P10 and 10% above P90.</p>
+                <p>These periods overlap. They describe national price history, before costs. The buy vs rent cards still use your simulation settings. Editing growth manually stops tracking.</p>
+              </details>
+            </section>
             <div className="deck-foot-line">
               <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
                 {inputs.historicalStartYear}–{inputs.historicalEndYear}: {fmtPct(activeWindowCagr, 2)}/yr

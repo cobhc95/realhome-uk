@@ -89,6 +89,7 @@ export interface CalculatorInputs {
   capexItems: CapexItem[];
 
   // House Price Growth & Historical Window
+  growthGuide: 'manual' | 'p10' | 'median' | 'p90';
   housePriceGrowthPct: number;
   housePriceGrowthMode?: HouseGrowthMode; // 'real' = above inflation (converted using generalInflationPct); 'nominal' = raw £/yr
   historicalStartYear: number;

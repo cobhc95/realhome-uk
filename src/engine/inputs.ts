@@ -1,4 +1,4 @@
-import { DEFAULT_CAPEX_ITEMS, DEFAULT_EXTRA_BUYING_COSTS, DEFAULT_HOUSEHOLD_BILLS, REAL_GROWTH_PRESET, UK_BENCHMARKS } from '../data/ukData.ts';
+import { computeRollingStats, DEFAULT_CAPEX_ITEMS, DEFAULT_EXTRA_BUYING_COSTS, DEFAULT_HOUSEHOLD_BILLS, REAL_GROWTH_PRESET, UK_BENCHMARKS } from '../data/ukData.ts';
 import { FLAT_GROWTH_LAG_BENCHMARK_PCT } from './leasehold.ts';
 import type { CalculatorInputs } from './calculator.ts';
 
@@ -70,6 +70,7 @@ export const DEFAULT_INPUTS: CalculatorInputs = {
 
   housePriceGrowthPct: REAL_GROWTH_PRESET,
   housePriceGrowthMode: 'real',
+  growthGuide: 'manual',
   historicalStartYear: 1975,
   historicalEndYear: 2025,
   bootstrapFromSelectedWindow: false, // keep full 50-yr crash risk visible by default!
@@ -112,6 +113,7 @@ const choices: Partial<Record<keyof CalculatorInputs, string[]>> = {
   groundRentMode: ['peppercorn', 'fixed', 'inflation', 'doubling'],
   leaseExtensionStrategy: ['auto_82', 'year_1', 'custom_year', 'never'],
   opportunityMode: ['savings', 'stocks', 'custom'], investmentTaxMode: ['isa', 'gia_basic', 'gia_higher'],
+  growthGuide: ['manual', 'p10', 'median', 'p90'],
   maintenanceMode: ['percent', 'fixed'], housePriceGrowthMode: ['real', 'nominal'],
   simulationMode: ['historical', 'custom_regimes'],
 };
@@ -140,6 +142,10 @@ export function normalizeInputs(raw: Partial<CalculatorInputs> & {
   if (raw?.housePriceGrowthMode === undefined && typeof raw?.housePriceGrowthPct === 'number') {
     // Before the mode switch all growth inputs were projected as nominal.
     result.housePriceGrowthMode = 'nominal';
+  }
+  if (result.growthGuide !== 'manual') {
+    result.housePriceGrowthMode = 'real';
+    result.housePriceGrowthPct = computeRollingStats(result.horizonYears).real[result.growthGuide];
   }
   for (const key of ['householdBills', 'extraBuyingCosts'] as const) {
     const rows = raw?.[key];

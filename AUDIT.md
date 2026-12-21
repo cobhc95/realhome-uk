@@ -61,3 +61,9 @@ With fresh defaults, a £250,000 purchase with 10% down requires £29,749 at pur
 ## Verification
 
 Run `npm ci`, `npm test` and `npm run build` using Node 24. The [tests](tests/engine.test.mjs) cover tax boundaries, annuities, settlement, deposits, fees, moves, leasing, investment tax, history, validation, risk and both reconciliation identities. Browser checks covered the built single file, CSV contents, nominal and real displays, tenure changes, mixed extras, scenario duplication, shared duration and persistence. All property inputs are calculated locally. Browser storage is specific to the site or offline file and browser profile.
+
+## Holding-period growth guide
+
+For an H-year stay, the guide uses every complete pair of annual UK price observations H years apart from 1975 through 2025. It divides the price ratio by the matching CPI ratio, then takes the Hth root and subtracts one. The share beating CPI counts strictly positive real returns. P10, median and P90 interpolate between sorted real annual growth rates at positions (count − 1) × percentile, starting at zero. The latest period ends in 2025.
+
+Following a percentile uses its unrounded real rate for all properties and recalculates on duration changes. Manual rates remain fixed. The guide always uses the full historical series, independent of the simulation sampling window. Flat adjustments still apply. These overlapping national periods share observations and describe prices before costs. Simulated buy-minus-rent percentiles separately rank net wealth differences.

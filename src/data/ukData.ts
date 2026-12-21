@@ -178,22 +178,32 @@ export interface RollingStats {
   maxStartYear: number;
   negativeNominalCount: number;
   belowInflationCount: number;
+  aboveInflationCount: number;
+  real: { p10: number; median: number; p90: number; latest: number };
 }
 
 export function computeRollingStats(horizonYears: number): RollingStats {
+  if (!Number.isInteger(horizonYears) || horizonYears < 1 || horizonYears >= UK_HISTORICAL_PRICES.length)
+    throw new RangeError('Holding period must fit the annual history');
   const entries: Array<{ startYear: number; cagr: number }> = [];
+  const real: number[] = [];
   for (let i = 0; i + horizonYears < UK_HISTORICAL_PRICES.length; i++) {
     const start = UK_HISTORICAL_PRICES[i];
     const end = UK_HISTORICAL_PRICES[i + horizonYears];
     const cagr = (Math.pow(end.price / start.price, 1 / horizonYears) - 1) * 100;
+    const priceRatio = end.price / start.price;
+    const cpiRatio = ANNUAL_CPI[i + horizonYears] / ANNUAL_CPI[i];
+    real.push(((priceRatio / cpiRatio) ** (1 / horizonYears) - 1) * 100);
     entries.push({ startYear: start.year, cagr });
   }
   const sorted = [...entries].sort((a, b) => a.cagr - b.cagr);
   const n = sorted.length;
-  const pick = (p: number) => {
+  const nominal = sorted.map(entry => entry.cagr);
+  const realSorted = [...real].sort((a, b) => a - b);
+  const pick = (p: number, values = nominal) => {
     const index = (n - 1) * p;
-    const lower = sorted[Math.floor(index)].cagr;
-    return lower + (sorted[Math.ceil(index)].cagr - lower) * (index % 1);
+    const lower = values[Math.floor(index)];
+    return lower + (values[Math.ceil(index)] - lower) * (index % 1);
   };
 
   return {
@@ -207,10 +217,12 @@ export function computeRollingStats(horizonYears: number): RollingStats {
     maxCagr: sorted[n - 1].cagr,
     maxStartYear: sorted[n - 1].startYear,
     negativeNominalCount: sorted.filter((e) => e.cagr < 0).length,
-    belowInflationCount: entries.filter((_, i) =>
-      UK_HISTORICAL_PRICES[i + horizonYears].price / UK_HISTORICAL_PRICES[i].price <
-      ANNUAL_CPI[i + horizonYears] / ANNUAL_CPI[i]
-    ).length,
+    belowInflationCount: real.filter(rate => rate < 0).length,
+    aboveInflationCount: real.filter(rate => rate > 0).length,
+    real: {
+      p10: pick(0.1, realSorted), median: pick(0.5, realSorted), p90: pick(0.9, realSorted),
+      latest: real[n - 1],
+    },
   };
 }
 

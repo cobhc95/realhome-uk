@@ -383,3 +383,39 @@ test('changing growth units and display preserves projected wealth and simulated
   assert.deepEqual(before.worstCase.final, after.worstCase.final);
   assert.deepEqual(before.stressTests, after.stressTests);
 });
+
+test('rolling real house prices compare matching CPI endpoints and count every start once', () => {
+  for (const [h, wins, median, latest] of [[5, 33, 2.31852, -.83175], [10, 32, 2.13624, .14881], [15, 34, 2.74318, .40947]]) {
+    const s = computeRollingStats(h);
+    assert.equal(s.count, 51 - h);
+    assert.equal(s.aboveInflationCount, wins);
+    assert.equal(s.belowInflationCount, s.count - wins);
+    near(s.real.median, median);
+    near(s.real.latest, latest);
+  }
+  for (let h = 1; h <= 40; h++) {
+    const s = computeRollingStats(h);
+    const prices = UK_HISTORICAL_PRICES.map((p, i) => p.price / ANNUAL_CPI[i]);
+    const ratios = prices.slice(h).map((price, i) => price / prices[i]);
+    assert.equal(s.aboveInflationCount, ratios.filter(x => x > 1).length);
+    assert.ok(s.real.p10 <= s.real.median && s.real.median <= s.real.p90);
+    near((1 + s.real.latest / 100) ** h, ratios.at(-1));
+  }
+  assert.throws(() => computeRollingStats(0), RangeError);
+  assert.throws(() => computeRollingStats(51), RangeError);
+});
+
+test('growth guide is opt-in, tracks holding period, compounds inflation once and can be frozen', () => {
+  const original = normalizeInputs({ housePriceGrowthPct: 0, housePriceGrowthMode: 'real' });
+  assert.equal(original.growthGuide, 'manual');
+  assert.equal(original.housePriceGrowthPct, 0);
+  for (const growthGuide of ['p10', 'median', 'p90']) {
+    const v = normalizeInputs({ ...original, growthGuide, horizonYears: 5 });
+    const changed = normalizeInputs({ ...v, horizonYears: 17 });
+    const expected = computeRollingStats(17).real[growthGuide];
+    near(changed.housePriceGrowthPct, expected);
+    const f = runProjection(changed, []).final;
+    near(f.houseValue / f.deflator, changed.propertyPrice * (1 + expected / 100) ** 17);
+    near(normalizeInputs({ ...v, growthGuide: 'manual', horizonYears: 17 }).housePriceGrowthPct, v.housePriceGrowthPct);
+  }
+});

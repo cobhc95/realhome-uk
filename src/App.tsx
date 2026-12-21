@@ -72,6 +72,7 @@ const PROPERTY_COLORS = [
 const SHARED_INPUT_KEYS: (keyof CalculatorInputs)[] = [
   'horizonYears',
   'housePriceGrowthPct',
+  'growthGuide',
   'housePriceGrowthMode',
   'historicalStartYear',
   'historicalEndYear',
@@ -293,6 +294,9 @@ export default function App() {
   }, [propState, inputs]);
 
   const updateInputs = (patch: Partial<CalculatorInputs>) => {
+    if (patch.housePriceGrowthPct !== undefined && patch.growthGuide === undefined) {
+      patch = { ...patch, growthGuide: 'manual' };
+    }
     const sharedPatch: Partial<CalculatorInputs> = {};
     const localPatch: Partial<CalculatorInputs> = {};
     (Object.keys(patch) as (keyof CalculatorInputs)[]).forEach((k) => {
@@ -466,8 +470,8 @@ export default function App() {
   const sim = allSims[activeIdx];
   const histStats = useMemo(() => computeHistoricalStats(), []);
   const rollingStats = useMemo(
-    () => [5, 10, 15, 20].map((h) => computeRollingStats(h)),
-    []
+    () => [...new Set([5, 10, 15, 20, 25, 30, inputs.horizonYears])].sort((a,b) => a - b).map(computeRollingStats),
+    [inputs.horizonYears]
   );
   const sensitivity = useMemo(() => computeSensitivityMatrix(inputs), [inputs]);
 
@@ -1753,36 +1757,53 @@ export default function App() {
                   <div className="sub-panel">
                     <h3 className="chart-title">Rolling Historical UK Holding Periods</h3>
                     <p className="chart-sub" style={{ marginBottom: 10 }}>
-                      Actual annualised nominal returns across every window in 1975–2025.
+                      Annual UK price growth after CPI, 1975–2025. P10 and P90 mark the lower and upper tenths.
+                      Overlapping periods share years. Beating inflation excludes ownership costs and does not guarantee beating rent.
                     </p>
                     <div className="table-wrap">
                       <table className="data-table">
                         <thead>
                           <tr>
                             <th>Hold</th>
-                            <th>Worst</th>
+                            <th>Beat CPI</th>
+                            <th>Real P10</th>
                             <th>Median</th>
-                            <th>Best</th>
-                            <th>Lost £</th>
-                            <th>Below CPI</th>
+                            <th>Real P90</th>
+                            <th>To 2025</th>
                           </tr>
                         </thead>
                         <tbody>
                           {rollingStats.map((rs) => (
-                            <tr key={rs.horizonYears}>
-                              <td><strong>{rs.horizonYears} yrs</strong></td>
-                              <td className={rs.minCagr < 0 ? 'danger-text' : ''}>
-                                {fmtPct(rs.minCagr, 1, true)} <span style={{ color: 'var(--ink-muted)', fontSize: 10 }}>({rs.minStartYear})</span>
-                              </td>
-                              <td>{fmtPct(rs.medianCagr, 1, true)}</td>
-                              <td className="positive-text">{fmtPct(rs.maxCagr, 1, true)}</td>
-                              <td>{rs.negativeNominalCount}/{rs.count}</td>
-                              <td>{rs.belowInflationCount}/{rs.count}</td>
+                            <tr key={rs.horizonYears} style={rs.horizonYears === inputs.horizonYears ? { background: 'var(--indigo-bg)', fontWeight: 700 } : undefined}>
+                              <td>{rs.horizonYears} yrs</td>
+                              <td>{rs.aboveInflationCount}/{rs.count} ({fmtPct(100 * rs.aboveInflationCount / rs.count, 0)})</td>
+                              {[rs.real.p10, rs.real.median, rs.real.p90, rs.real.latest].map((rate,i) =>
+                                <td key={i} className={rate < 0 ? 'danger-text' : ''}>{fmtPct(rate, 2, true)}</td>)}
                             </tr>
                           ))}
                         </tbody>
                       </table>
                     </div>
+                    <details style={{ marginTop: 10 }}>
+                      <summary style={{ cursor: 'pointer' }}>Nominal history and losses</summary>
+                      <div className="table-wrap">
+                        <table className="data-table">
+                          <thead><tr><th>Hold</th><th>Worst (start)</th><th>Median</th><th>Best (start)</th><th>Lost £</th><th>Below CPI</th></tr></thead>
+                          <tbody>
+                            {rollingStats.map(rs => (
+                              <tr key={rs.horizonYears}>
+                                <td>{rs.horizonYears} yrs</td>
+                                <td>{fmtPct(rs.minCagr, 2, true)} ({rs.minStartYear})</td>
+                                <td>{fmtPct(rs.medianCagr, 2, true)}</td>
+                                <td>{fmtPct(rs.maxCagr, 2, true)} ({rs.maxStartYear})</td>
+                                <td>{rs.negativeNominalCount}/{rs.count}</td>
+                                <td>{rs.belowInflationCount}/{rs.count}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </details>
                   </div>
                 </div>
 
