@@ -495,18 +495,24 @@ export default function App() {
         </div>
 
         <div className="header-actions">
-          <label className="theme-toggle" title="Toggle dark theme">
-            <input
-              type="checkbox"
-              checked={darkTheme}
-              onChange={(e) => {
-                const next = e.target.checked;
-                document.documentElement.dataset.theme = next ? 'dark' : 'light';
-                setDarkTheme(next);
-              }}
-            />
-            <span>{darkTheme ? '🌙 Dark' : '☀️ Light'}</span>
-          </label>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={darkTheme}
+            className="theme-switch"
+            onClick={() => {
+              const next = !darkTheme;
+              document.documentElement.dataset.theme = next ? 'dark' : 'light';
+              setDarkTheme(next);
+            }}
+            title={darkTheme ? 'Switch to light theme' : 'Switch to dark theme'}
+          >
+            <span>☀️</span>
+            <span className={`switch-track ${darkTheme ? 'on' : ''}`}>
+              <span className="switch-thumb" />
+            </span>
+            <span>🌙</span>
+          </button>
 
           <div className="segmented" role="group" aria-label="Inflation mode">
             <button
