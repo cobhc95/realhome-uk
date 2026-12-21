@@ -64,7 +64,8 @@ export interface CalculatorInputs {
   epcCost: number;
   removalsSellCost: number;
 
-  // Future Moves during Horizon
+  // Future Moves & Optional Selling Event
+  includeSellingCosts: boolean;
   futureMovesCount: number;
   ercPctOnMove: number; // optional early repayment charge if mid-fix
 
@@ -282,7 +283,7 @@ export function runProjection(
   let buyerSideContributions = 0;
 
   const annualCapexBase = inputs.enableCapex ? calcAnnualCapex(inputs.capexItems) : 0;
-  const moveYears = getMoveYears(H, inputs.futureMovesCount);
+  const moveYears = inputs.includeSellingCosts ? getMoveYears(H, inputs.futureMovesCount) : new Set<number>();
 
   let houseValue = inputs.propertyPrice;
   const isLeasehold = inputs.tenure !== 'freehold_house';
@@ -527,9 +528,10 @@ export function runProjection(
     }
 
     const inflFactorEnd = Math.pow(1 + inputs.generalInflationPct / 100, yr);
-    const exitSellingCosts =
-      houseValue * (inputs.estateAgentPct / 100) +
-      (inputs.sellingConveyancing + inputs.epcCost + inputs.removalsSellCost) * inflFactorEnd;
+    const exitSellingCosts = inputs.includeSellingCosts
+      ? houseValue * (inputs.estateAgentPct / 100) +
+        (inputs.sellingConveyancing + inputs.epcCost + inputs.removalsSellCost) * inflFactorEnd
+      : 0;
 
     const renterAfterTax = applyInvestmentCgt(renterPortfolio, renterContributions, inputs.investmentTaxMode);
     const buyerAfterTax = applyInvestmentCgt(buyerSidePortfolio, buyerSideContributions, inputs.investmentTaxMode);

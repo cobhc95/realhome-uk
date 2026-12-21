@@ -212,7 +212,7 @@ export const UK_BENCHMARKS = {
   avgConveyancingBuy: 2500,
   avgConveyancingSell: 1000,
   avgSurveyLevel2: 550,
-  avgRemovalsLocal: 850,
+  avgRemovalsLocal: 500,
   avgEstateAgentPct: 1.42, // inc VAT
   avgEpc: 90,
   avgBuildingsInsurance: 310,

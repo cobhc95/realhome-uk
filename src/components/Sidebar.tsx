@@ -185,6 +185,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   mobileOpen,
 }) => {
   const [openModal, setOpenModal] = useState<ModalKey>(null);
+  const [movingTab, setMovingTab] = useState<'buying' | 'selling'>('buying');
 
   const taxPreview = calculatePurchaseTax(
     inputs.propertyPrice,
@@ -669,14 +670,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <button
               type="button"
               className="option-tile"
-              onClick={() => setOpenModal('moving')}
+              onClick={() => {
+                setMovingTab('buying');
+                setOpenModal('moving');
+              }}
             >
-              <span className="option-tile-label">🚚 Moving &amp; Future Moves</span>
+              <span className="option-tile-label">🚚 Moving &amp; Costs</span>
               <strong className="option-tile-val tabular">
-                {inputs.futureMovesCount > 0 ? `+${inputs.futureMovesCount} extra moves` : 'Single stay'}
+                {fmtGBP(inputs.buyingConveyancing + inputs.surveyCost + inputs.removalsBuyCost + inputs.brokerFee)}
               </strong>
               <span className="option-tile-sub tabular">
-                Agent {inputs.estateAgentPct}% · Buy £{inputs.buyingConveyancing}
+                {inputs.includeSellingCosts
+                  ? `+ Selling event${inputs.futureMovesCount > 0 ? ` (+${inputs.futureMovesCount})` : ''}`
+                  : 'Buying only (no sell event)'}
               </span>
             </button>
 
@@ -794,7 +800,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <h3>
                 <SlidersHorizontal size={16} style={{ verticalAlign: '-3px', marginRight: 7 }} />
                 {openModal === 'maintenance' && '🔧 Maintenance Rate'}
-                {openModal === 'moving' && '🚚 Moving, Selling & Future Moves'}
+                {openModal === 'moving' && '🚚 Buying & Optional Selling Costs'}
                 {openModal === 'overlooked' && '🧾 5 Overlooked Ownership Costs'}
                 {openModal === 'leasehold' && '🏢 Leasehold Terms & Extension'}
                 {openModal === 'odds' && '🎲 Crash / Volatility Probability Model'}
@@ -865,24 +871,97 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
               {openModal === 'moving' && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                  <div className="grid-2">
-                    <NumField label="Buying Conveyancing" value={inputs.buyingConveyancing} onChange={(v) => onChange({ buyingConveyancing: Math.max(0, v) })} prefix="£" decimals={0} />
-                    <NumField label="RICS Survey" value={inputs.surveyCost} onChange={(v) => onChange({ surveyCost: Math.max(0, v) })} prefix="£" decimals={0} />
-                    <NumField label="Removals (Buy)" value={inputs.removalsBuyCost} onChange={(v) => onChange({ removalsBuyCost: Math.max(0, v) })} prefix="£" decimals={0} />
-                    <NumField label="Mortgage Broker Fee" value={inputs.brokerFee} onChange={(v) => onChange({ brokerFee: Math.max(0, v) })} prefix="£" decimals={0} />
-                    <NumField label="Estate Agent (Sell % inc VAT)" value={inputs.estateAgentPct} onChange={(v) => onChange({ estateAgentPct: Math.max(0, Math.min(8, v)) })} suffix="%" decimals={2} />
-                    <NumField label="Selling Conveyancing" value={inputs.sellingConveyancing} onChange={(v) => onChange({ sellingConveyancing: Math.max(0, v) })} prefix="£" decimals={0} />
-                    <NumField label="EPC Certificate" value={inputs.epcCost} onChange={(v) => onChange({ epcCost: Math.max(0, v) })} prefix="£" decimals={0} />
-                    <NumField label="Removals (Sell)" value={inputs.removalsSellCost} onChange={(v) => onChange({ removalsSellCost: Math.max(0, v) })} prefix="£" decimals={0} />
-                    <NumField label="Renter Moving Cost" value={inputs.renterMovingCost} onChange={(v) => onChange({ renterMovingCost: Math.max(0, v) })} prefix="£" decimals={0} />
+                  {/* Event Tabs: Cost of Buying (always present) + optional Selling Event */}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', borderBottom: '1px solid var(--border)', paddingBottom: 10 }}>
+                    <button
+                      type="button"
+                      className={`preset-pill ${movingTab === 'buying' ? 'buy-active' : ''}`}
+                      style={{ fontSize: 12, padding: '6px 12px' }}
+                      onClick={() => setMovingTab('buying')}
+                    >
+                      🏠 Cost of Buying ({fmtGBP(inputs.buyingConveyancing + inputs.surveyCost + inputs.removalsBuyCost + inputs.brokerFee)})
+                    </button>
+
+                    {inputs.includeSellingCosts ? (
+                      <button
+                        type="button"
+                        className={`preset-pill ${movingTab === 'selling' ? 'active' : ''}`}
+                        style={{ fontSize: 12, padding: '6px 12px', display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                        onClick={() => setMovingTab('selling')}
+                      >
+                        <span>🏷️ Selling Cost</span>
+                        <span
+                          role="button"
+                          aria-label="Remove selling event"
+                          title="Remove selling event"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onChange({ includeSellingCosts: false, futureMovesCount: 0 });
+                            setMovingTab('buying');
+                          }}
+                          style={{ fontWeight: 800, opacity: 0.85, marginLeft: 2 }}
+                        >
+                          ×
+                        </span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn"
+                        style={{ fontSize: 12, padding: '5px 10px' }}
+                        onClick={() => {
+                          onChange({ includeSellingCosts: true });
+                          setMovingTab('selling');
+                        }}
+                      >
+                        + Add Selling Event
+                      </button>
+                    )}
                   </div>
-                  <div className="toggle-card enabled">
-                    <div className="grid-2">
-                      <NumField label="Extra Moves Inside Horizon" value={inputs.futureMovesCount} onChange={(v) => onChange({ futureMovesCount: Math.max(0, Math.min(10, Math.round(v))) })} min={0} max={10} decimals={0} />
-                      <NumField label="ERC Penalty on Move %" value={inputs.ercPctOnMove} onChange={(v) => onChange({ ercPctOnMove: Math.max(0, Math.min(10, v)) })} suffix="%" decimals={2} />
-                    </div>
-                    <p className="field-hint">Each extra move triggers full selling fees, SDLT/LBTT/LTT, legal, survey, removals, optional ERC, and lost compounding return.</p>
-                  </div>
+
+                  {movingTab === 'buying' ? (
+                    <>
+                      <div className="grid-2">
+                        <NumField label="Buying Conveyancing (Solicitor)" value={inputs.buyingConveyancing} onChange={(v) => onChange({ buyingConveyancing: Math.max(0, v) })} prefix="£" decimals={0} />
+                        <NumField label="Moving Van / Removals" value={inputs.removalsBuyCost} onChange={(v) => onChange({ removalsBuyCost: Math.max(0, v) })} prefix="£" decimals={0} />
+                        <NumField label="RICS Survey (optional)" value={inputs.surveyCost} onChange={(v) => onChange({ surveyCost: Math.max(0, v) })} prefix="£" decimals={0} />
+                        <NumField label="Mortgage Broker Fee" value={inputs.brokerFee} onChange={(v) => onChange({ brokerFee: Math.max(0, v) })} prefix="£" decimals={0} />
+                      </div>
+                      <NumField
+                        label="Renter Moving Van Cost (for comparison)"
+                        value={inputs.renterMovingCost}
+                        onChange={(v) => onChange({ renterMovingCost: Math.max(0, v) })}
+                        prefix="£"
+                        decimals={0}
+                      />
+                      <div className="info-banner tabular">
+                        <strong>Total one-off buying cost: {fmtGBP(inputs.buyingConveyancing + inputs.surveyCost + inputs.removalsBuyCost + inputs.brokerFee)}</strong>
+                        {!inputs.includeSellingCosts && (
+                          <div style={{ marginTop: 4, fontSize: 11.5, color: '#5a6475' }}>
+                            No selling event added — estate agent &amp; exit legal fees are <strong>£0</strong> unless you click <strong>+ Add Selling Event</strong> above.
+                          </div>
+                        )}
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="grid-2">
+                        <NumField label="Estate Agent (Sell % inc VAT)" value={inputs.estateAgentPct} onChange={(v) => onChange({ estateAgentPct: Math.max(0, Math.min(8, v)) })} suffix="%" decimals={2} />
+                        <NumField label="Selling Conveyancing" value={inputs.sellingConveyancing} onChange={(v) => onChange({ sellingConveyancing: Math.max(0, v) })} prefix="£" decimals={0} />
+                        <NumField label="EPC Certificate" value={inputs.epcCost} onChange={(v) => onChange({ epcCost: Math.max(0, v) })} prefix="£" decimals={0} />
+                        <NumField label="Moving Van / Removals (Sell)" value={inputs.removalsSellCost} onChange={(v) => onChange({ removalsSellCost: Math.max(0, v) })} prefix="£" decimals={0} />
+                      </div>
+                      <div className="toggle-card enabled">
+                        <div className="grid-2">
+                          <NumField label="Extra Moves Inside Horizon" value={inputs.futureMovesCount} onChange={(v) => onChange({ futureMovesCount: Math.max(0, Math.min(10, Math.round(v))) })} min={0} max={10} decimals={0} />
+                          <NumField label="ERC Penalty on Move %" value={inputs.ercPctOnMove} onChange={(v) => onChange({ ercPctOnMove: Math.max(0, Math.min(10, v)) })} suffix="%" decimals={2} />
+                        </div>
+                        <p className="field-hint">
+                          Exit selling fees apply once at the end of your timeframe (plus any extra moves entered above). Click <strong>×</strong> on the tab to remove selling costs entirely.
+                        </p>
+                      </div>
+                    </>
+                  )}
                 </div>
               )}
 

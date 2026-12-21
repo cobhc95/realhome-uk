@@ -47,7 +47,7 @@ import {
 } from './components/Charts';
 import { deflate, fmtCompactGBP, fmtGBP, fmtPct } from './utils/format';
 
-const STORAGE_KEY = 'realhome_uk_inputs_v7';
+const STORAGE_KEY = 'realhome_uk_inputs_v8';
 
 const DEFAULT_INPUTS: CalculatorInputs = {
   propertyPrice: 250000, // £250k default
@@ -94,6 +94,7 @@ const DEFAULT_INPUTS: CalculatorInputs = {
   epcCost: UK_BENCHMARKS.avgEpc, // £90
   removalsSellCost: UK_BENCHMARKS.avgRemovalsLocal, // £850
 
+  includeSellingCosts: false, // optional selling event — off by default (only buying costs shown!)
   futureMovesCount: 0,
   ercPctOnMove: 0,
 
@@ -606,7 +607,7 @@ export default function App() {
                 </div>
                 <div className="scenario-compare tabular">
                   <div className="scenario-compare-row">
-                    <span>House sells for (after fees):</span>
+                    <span>{inputs.includeSellingCosts ? 'House sells for (after fees):' : 'Estimated house value:'}</span>
                     <strong>{fmtCompactGBP(deflate(sim.worstCase.final.houseValue - sim.worstCase.final.exitSellingCosts, dWorst, showReal))}</strong>
                   </div>
                   <div className="scenario-compare-row">
@@ -650,7 +651,7 @@ export default function App() {
                 </div>
                 <div className="scenario-compare tabular">
                   <div className="scenario-compare-row">
-                    <span>House sells for (after fees):</span>
+                    <span>{inputs.includeSellingCosts ? 'House sells for (after fees):' : 'Estimated house value:'}</span>
                     <strong>{fmtCompactGBP(deflate(sim.baseCase.final.houseValue - sim.baseCase.final.exitSellingCosts, dBase, showReal))}</strong>
                   </div>
                   <div className="scenario-compare-row">
@@ -694,7 +695,7 @@ export default function App() {
                 </div>
                 <div className="scenario-compare tabular">
                   <div className="scenario-compare-row">
-                    <span>House sells for (after fees):</span>
+                    <span>{inputs.includeSellingCosts ? 'House sells for (after fees):' : 'Estimated house value:'}</span>
                     <strong>{fmtCompactGBP(deflate(sim.bestCase.final.houseValue - sim.bestCase.final.exitSellingCosts, dBest, showReal))}</strong>
                   </div>
                   <div className="scenario-compare-row">
@@ -1682,11 +1683,15 @@ export default function App() {
                     </div>
                     <div className="overlooked-card">
                       <span className="overlooked-num">5</span>
-                      <h4>Exit Friction &amp; Council/Tax Drag</h4>
+                      <h4>{inputs.includeSellingCosts ? 'Selling Fees & Council/Tax' : 'Council Tax & CGT Drag'}</h4>
                       <div className="amt tabular">
                         {fmtGBP(deflate(b.exitSellingCosts + b.councilTaxDelta + b.totalRenterCgtDrag, dBase, showReal))}
                       </div>
-                      <p>Exit estate agent ({inputs.estateAgentPct}% inc VAT) + legal/EPC, Council Tax band delta, and CGT advantage (0% primary home vs GIA).</p>
+                      <p>
+                        {inputs.includeSellingCosts
+                          ? `Exit estate agent (${inputs.estateAgentPct}% inc VAT) + legal/EPC, Council Tax band delta, and CGT advantage (0% primary home vs GIA).`
+                          : 'Add a Selling Event in Moving & Costs to include exit estate agent/legal fees. Also tracks Council Tax delta & CGT advantage.'}
+                      </p>
                     </div>
                   </div>
                 </div>
