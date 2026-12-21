@@ -967,7 +967,7 @@ export default function App() {
               <div>
                 <h3 className="chart-title">🥧 Where Every Pound of Cost Goes (Per Year &amp; Per Month)</h3>
                 <p className="chart-sub">
-                  Non-recoverable ownership expenditure + opportunity cost over {inputs.horizonYears} years ({termsLabel}). Excludes mortgage principal (which stays yours as equity).
+                  Non-recoverable ownership expenditure + opportunity cost over {inputs.horizonYears} {inputs.horizonYears === 1 ? 'year' : 'years'} ({termsLabel}). Excludes mortgage principal (which stays yours as equity).
                 </p>
               </div>
               <div className="mini-pill tabular">
@@ -1008,6 +1008,12 @@ export default function App() {
                                 <td>
                                   <span className="pie-dot" style={{ background: s.color }} />
                                   {s.label}
+                                  {s.label.includes('Opportunity Cost') && (
+                                    <div style={{ fontSize: 10.5, color: 'var(--ink-muted)', marginLeft: 17 }}>
+                                      {fmtGBP(sim.baseCase.upfrontCashBuyer)} upfront @ {fmtPct(inputs.investmentReturnPct, 1)}/yr
+                                      {inputs.horizonYears > 1 ? ' (compounded)' : ''} + monthly diff
+                                    </div>
+                                  )}
                                 </td>
                                 <td style={{ color: '#5a6475' }}>{pct.toFixed(1)}%</td>
                                 <td><strong>{fmtGBP(perYr)}/yr</strong></td>

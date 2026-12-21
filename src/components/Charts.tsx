@@ -321,13 +321,17 @@ export const CostBreakdownPieChart: React.FC<{
   centerLabel?: string;
 }> = ({ slices, horizonYears, centerLabel }) => {
   const total = Math.max(1, slices.reduce((s, x) => s + x.value, 0));
-  const avgPerYr = total / Math.max(1, horizonYears);
 
   const centerTextPlugin: Plugin<'doughnut'> = {
     id: 'centerTotal',
     beforeDraw(chart) {
       const { ctx, chartArea } = chart;
       if (!chartArea) return;
+      // Always sum live chart dataset values so center text can NEVER go stale
+      const ds = chart.data.datasets[0]?.data as number[] | undefined;
+      const liveTotal = ds ? ds.reduce((sum, v) => sum + (Number(v) || 0), 0) : 0;
+      const safeYears = Math.max(1, Number((chart.options as { _horizonYears?: number })._horizonYears ?? 1));
+      const liveAvgYr = liveTotal / safeYears;
       const cx = (chartArea.left + chartArea.right) / 2;
       const cy = (chartArea.top + chartArea.bottom) / 2;
 
@@ -352,10 +356,10 @@ export const CostBreakdownPieChart: React.FC<{
       ctx.fillText(centerLabel ?? 'Total Gross Cost', cx, cy - 12);
       ctx.fillStyle = isDarkBg ? '#f8fafc' : '#141923';
       ctx.font = `750 18px ${FONT_FAMILY}`;
-      ctx.fillText(fmtCompactGBP(total), cx, cy + 7);
+      ctx.fillText(fmtCompactGBP(liveTotal), cx, cy + 7);
       ctx.fillStyle = isDarkBg ? '#a3adb8' : '#6c7686';
       ctx.font = `500 10.5px ${FONT_FAMILY}`;
-      ctx.fillText(`${fmtGBP(avgPerYr)}/yr avg`, cx, cy + 25);
+      ctx.fillText(`${fmtGBP(liveAvgYr)}/yr avg`, cx, cy + 25);
       ctx.restore();
     },
   };
@@ -373,7 +377,8 @@ export const CostBreakdownPieChart: React.FC<{
     ],
   };
 
-  const options: ChartOptions<'doughnut'> = {
+  const options: ChartOptions<'doughnut'> & { _horizonYears?: number } = {
+    _horizonYears: horizonYears,
     responsive: true,
     maintainAspectRatio: false,
     cutout: '62%',
@@ -405,7 +410,7 @@ export const CostBreakdownPieChart: React.FC<{
     },
   };
 
-  return <Doughnut data={data} options={options} plugins={[centerTextPlugin]} />;
+  return <Doughnut key={`${horizonYears}-${Math.round(total)}`} data={data} options={options} plugins={[centerTextPlugin]} />;
 };
 export const HistoricalReturnsChart: React.FC<{
   startYear: number;
