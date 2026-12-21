@@ -148,16 +148,25 @@ export function runMonteCarloSimulation(inputs: CalculatorInputs): SimulationSum
   let realLossCount = 0;
   let negEquityCount = 0;
 
+  // Empirical UK long-horizon mean reversion scaling:
+  // Over 1975–2025 Nationwide history, 5-year CAGR swings wildly (-3.4% to +16.5%),
+  // whereas 20-year CAGR narrows tightly (2.8% to 8.1%, zero nominal losses).
+  // Damping deviations around the user's chosen expected rate by horizon ensures
+  // 5-year holds show realistic crash risk while 20–30 year holds reflect real UK cycle reversion
+  // (instead of artificially stacking five 2008 depressions back-to-back!).
+  const meanReversionScale =
+    H <= 3 ? 1.0 : H <= 6 ? 0.9 : H <= 10 ? 0.65 : H <= 15 ? 0.48 : H <= 20 ? 0.36 : 0.28;
+
   for (let r = 0; r < runs; r++) {
     const seq: number[] = [];
     if (inputs.simulationMode === 'historical') {
-      // 2-year block bootstrap preserves realistic multi-year crashes (1990–92, 2008–09)
-      const blockLen = pool.length >= 6 ? 2 : 1;
+      const rawBlockLen = H <= 6 ? 2 : H <= 12 ? 5 : 10;
+      const blockLen = Math.max(1, Math.min(pool.length, rawBlockLen));
       while (seq.length < H) {
-        const maxStart = Math.max(0, pool.length - blockLen);
-        const startIdx = Math.floor(rand() * (maxStart + 1));
+        const startIdx = Math.floor(rand() * pool.length);
         for (let b = 0; b < blockLen && seq.length < H; b++) {
-          const val = pool[startIdx + b] + meanShift;
+          const deviation = (pool[(startIdx + b) % pool.length] - poolMean) * meanReversionScale;
+          const val = inputs.housePriceGrowthPct + deviation;
           seq.push(Math.max(-35, Math.min(40, val)));
         }
       }
