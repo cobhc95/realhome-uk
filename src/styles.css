@@ -1811,16 +1811,20 @@ table.heatmap td {
 
 /* Multi-Property Comparison Switcher Bar & Table */
 .property-bar {
+  position: sticky;
+  top: calc(var(--header-h, 66px) + 6px);
+  z-index: 30;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
   flex-wrap: wrap;
-  background: var(--surface);
+  background: var(--header-bg);
+  backdrop-filter: blur(10px);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   padding: 8px 12px;
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--shadow-md);
 }
 
 .property-bar-list {
@@ -2091,7 +2095,8 @@ table.heatmap td {
 @media print {
   .app-header .header-actions,
   .control-deck,
-  .tabs-bar {
+  .tabs-bar,
+  .property-bar {
     display: none !important;
   }
   .workspace {

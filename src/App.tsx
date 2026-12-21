@@ -206,6 +206,23 @@ export default function App() {
   useEffect(() => {
     if (activeTab === 'leasehold' && inputs.tenure === 'freehold_house') setActiveTab('wealth');
   }, [activeTab, inputs.tenure]);
+  const headerRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    const el = headerRef.current;
+    if (!el) return;
+    const syncHeight = () => {
+      document.documentElement.style.setProperty('--header-h', `${Math.ceil(el.getBoundingClientRect().height)}px`);
+    };
+    syncHeight();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(syncHeight) : null;
+    ro?.observe(el);
+    window.addEventListener('resize', syncHeight);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', syncHeight);
+    };
+  }, []);
+
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [leftPanelPx, setLeftPanelPx] = useState<number | null>(() => {
     try {
@@ -638,7 +655,7 @@ export default function App() {
   return (
     <div>
       {/* Sticky Header */}
-      <header className="app-header">
+      <header className="app-header" ref={headerRef}>
         <div className="brand">
           <div className="brand-icon">
             <Home size={19} strokeWidth={2.2} />
