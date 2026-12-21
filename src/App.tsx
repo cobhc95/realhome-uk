@@ -158,6 +158,26 @@ function loadInitialInputs(): CalculatorInputs {
 type ActiveTab = 'wealth' | 'breakdown' | 'history' | 'leasehold' | 'ledger' | 'overlooked';
 
 export default function App() {
+  const [darkTheme, setDarkTheme] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('realhome_uk_theme');
+      if (saved === 'light') return false;
+      return true; // dark theme ON by default
+    } catch {
+      return true;
+    }
+  });
+
+  useEffect(() => {
+    const mode = darkTheme ? 'dark' : 'light';
+    document.documentElement.dataset.theme = mode;
+    try {
+      localStorage.setItem('realhome_uk_theme', mode);
+    } catch {
+      // ignore
+    }
+  }, [darkTheme]);
+
   const [inputs, setInputs] = useState<CalculatorInputs>(loadInitialInputs);
   const [activeTab, setActiveTab] = useState<ActiveTab>('wealth');
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
@@ -475,6 +495,19 @@ export default function App() {
         </div>
 
         <div className="header-actions">
+          <label className="theme-toggle" title="Toggle dark theme">
+            <input
+              type="checkbox"
+              checked={darkTheme}
+              onChange={(e) => {
+                const next = e.target.checked;
+                document.documentElement.dataset.theme = next ? 'dark' : 'light';
+                setDarkTheme(next);
+              }}
+            />
+            <span>{darkTheme ? '🌙 Dark' : '☀️ Light'}</span>
+          </label>
+
           <div className="segmented" role="group" aria-label="Inflation mode">
             <button
               type="button"
@@ -518,6 +551,7 @@ export default function App() {
 
       <div
         className="workspace"
+        data-theme-render={darkTheme ? 'dark' : 'light'}
         style={
           leftPanelPx !== null
             ? ({ '--left-panel-w': `${leftPanelPx}px` } as React.CSSProperties)
@@ -1228,7 +1262,7 @@ export default function App() {
                             <td>Exit Selling Costs (Agent, Legal, EPC)</td>
                             <td>{fmtGBP(deflate(b.exitSellingCosts, dBase, showReal))}</td>
                           </tr>
-                          <tr style={{ fontWeight: 700, background: '#f5f4ef' }}>
+                          <tr style={{ fontWeight: 700, background: 'var(--surface-alt)' }}>
                             <td>Gross Non-Equity Costs</td>
                             <td>{fmtGBP(deflate(b.totalCashOutflowExclPrincipal, dBase, showReal))}</td>
                           </tr>
@@ -1240,7 +1274,7 @@ export default function App() {
                             <td>Plus: Forgone Investment Return</td>
                             <td className="negative-text">+{fmtGBP(deflate(b.totalOpportunityCost, dBase, showReal))}</td>
                           </tr>
-                          <tr style={{ fontWeight: 750, background: '#eef2ff' }}>
+                          <tr style={{ fontWeight: 750, background: 'var(--indigo-bg)' }}>
                             <td>True Economic Cost (Owning)</td>
                             <td>
                               {fmtGBP(
@@ -1252,7 +1286,7 @@ export default function App() {
                               )}
                             </td>
                           </tr>
-                          <tr style={{ fontWeight: 750, background: '#fffbeb' }}>
+                          <tr style={{ fontWeight: 750, background: 'var(--rent-bg)' }}>
                             <td>Total Rent + Renter Moves Paid</td>
                             <td>{fmtGBP(deflate(b.totalRentPaid + b.totalRenterMoving, dBase, showReal))}</td>
                           </tr>
@@ -1564,7 +1598,7 @@ export default function App() {
                           <td>4. Professional Fees (Your + Landlord legal &amp; RICS valuation)</td>
                           <td>{fmtGBP(leaseExtToday.professionalFees)}</td>
                         </tr>
-                        <tr style={{ fontWeight: 750, background: '#f5f4ef' }}>
+                        <tr style={{ fontWeight: 750, background: 'var(--surface-alt)' }}>
                           <td>Total Estimated Extension Cost (Ground rent resets to £0)</td>
                           <td>{fmtGBP(leaseExtToday.totalExtensionCost)}</td>
                         </tr>

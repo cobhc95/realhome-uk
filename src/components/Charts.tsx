@@ -335,34 +335,25 @@ export const CostBreakdownPieChart: React.FC<{
       const cx = (chartArea.left + chartArea.right) / 2;
       const cy = (chartArea.top + chartArea.bottom) / 2;
 
-      // Adapt center text contrast if user runs a dark-mode browser extension or OS dark override
-      let isDarkBg = false;
-      try {
-        const bg = window.getComputedStyle(document.body).backgroundColor;
-        const m = bg.match(/\d+/g);
-        if (m && m.length >= 3) {
-          const lum = (0.299 * Number(m[0]) + 0.587 * Number(m[1]) + 0.114 * Number(m[2])) / 255;
-          isDarkBg = lum < 0.45;
-        }
-      } catch {
-        isDarkBg = false;
-      }
+      const isDarkBg = document.documentElement.dataset.theme === 'dark';
 
       ctx.save();
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillStyle = isDarkBg ? '#a3adb8' : '#6c7686';
+      ctx.fillStyle = isDarkBg ? '#94a3b8' : '#6c7686';
       ctx.font = `600 10.5px ${FONT_FAMILY}`;
       ctx.fillText(centerLabel ?? 'Total Gross Cost', cx, cy - 12);
       ctx.fillStyle = isDarkBg ? '#f8fafc' : '#141923';
       ctx.font = `750 18px ${FONT_FAMILY}`;
       ctx.fillText(fmtCompactGBP(liveTotal), cx, cy + 7);
-      ctx.fillStyle = isDarkBg ? '#a3adb8' : '#6c7686';
+      ctx.fillStyle = isDarkBg ? '#94a3b8' : '#6c7686';
       ctx.font = `500 10.5px ${FONT_FAMILY}`;
       ctx.fillText(`${fmtGBP(liveAvgYr)}/yr avg`, cx, cy + 25);
       ctx.restore();
     },
   };
+
+  const isDark = typeof document !== 'undefined' && document.documentElement.dataset.theme === 'dark';
 
   const data: ChartData<'doughnut'> = {
     labels: slices.map((s) => s.label),
@@ -370,7 +361,7 @@ export const CostBreakdownPieChart: React.FC<{
       {
         data: slices.map((s) => s.value),
         backgroundColor: slices.map((s) => s.color),
-        borderColor: '#ffffff',
+        borderColor: isDark ? '#161b23' : '#ffffff',
         borderWidth: 2,
         hoverOffset: 8,
       },
@@ -410,7 +401,7 @@ export const CostBreakdownPieChart: React.FC<{
     },
   };
 
-  return <Doughnut key={`${horizonYears}-${Math.round(total)}`} data={data} options={options} plugins={[centerTextPlugin]} />;
+  return <Doughnut key={`${horizonYears}-${Math.round(total)}-${isDark ? 'd' : 'l'}`} data={data} options={options} plugins={[centerTextPlugin]} />;
 };
 export const HistoricalReturnsChart: React.FC<{
   startYear: number;
