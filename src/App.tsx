@@ -734,7 +734,7 @@ export default function App() {
           <section className="kpi-grid">
             <div className="kpi-card">
               <div className="kpi-label">
-                💳 Year 1 Cash Expenditure{' '}
+                💳 Monthly Expenditure{' '}
                 <span className="mini-pill tabular" style={{ fontSize: 10, padding: '1px 6px' }}>
                   {billsShortTag}
                 </span>
@@ -747,7 +747,7 @@ export default function App() {
                   </>
                 ) : (
                   <>
-                    <strong>{fmtGBP(yr1BuyerAnnual)}/yr</strong> total · vs <strong>{fmtGBP(yr1RenterMonthly)}/mo</strong> rent (excl. bills)
+                    <strong>{fmtGBP(yr1BuyerAnnual)}/yr</strong> today · vs <strong>{fmtGBP(yr1RenterMonthly)}/mo</strong> rent (excl. bills)
                   </>
                 )}
               </div>
