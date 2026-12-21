@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { compareNetCosts } from '../src/engine/netCost.ts';
 import assert from 'node:assert/strict';
 import { DEFAULT_INPUTS as defaults, normalizeInputs } from '../src/engine/inputs.ts';
 import { calcAnnualCapex, calcMonthlyPayment, getMoveYears, getNominalHouseGrowthPct, runProjection } from '../src/engine/calculator.ts';
@@ -241,4 +242,44 @@ test('historical stress paths switch to chosen nominal baseline after the last o
   const sim = runMonteCarloSimulation({ ...blank, horizonYears: 12, housePriceGrowthPct: 4 });
   const stress = sim.stressTests.find(s => s.startYear === 2016);
   near(stress.finalHouseValue, 120000 * (272378 / 203771) * 1.04 ** 3);
+});
+
+test('30-year real price comparison explains the headline and each change', () => {
+  const inputs = {
+    ...defaults, showRealTerms: true, horizonYears: 30,
+    capexItems: defaults.capexItems.map(item => ({ ...item, enabled: true })),
+    extraBuyingCosts: [extra(50), extra(50)],
+  };
+  const base = runProjection(inputs, []);
+  const other = runProjection({ ...inputs, propertyPrice: 350000 }, []);
+  const lines = compareNetCosts(base.realBreakdown, other.realBreakdown);
+  near(base.effectiveMonthlyCostOwningReal, 374.582041);
+  near(other.effectiveMonthlyCostOwningReal, 964.468177);
+  near(lines.reduce((total, line) => total + line.amount, 0) / 360, base.effectiveMonthlyCostOwningReal);
+  near(lines.reduce((total, line) => total + line.difference, 0) / 360, 589.886137);
+  const tax = lines.find(line => line.label === 'Purchase tax');
+  assert.equal(tax.amount, 0);
+  assert.equal(tax.alternative, 2500);
+  near(lines.find(line => line.label === 'Return on monthly savings').difference / 360, 631.58, .01);
+});
+
+test('net lines reconcile with both headline modes including credits, losses and financed fees', () => {
+  for (const options of [
+    { depositPct: 100, investmentReturnPct: -5, monthlyRent: 0 },
+    { housePriceGrowthPct: -3, housePriceGrowthMode: 'nominal', generalInflationPct: -1 },
+    { tenure: 'leasehold_flat', enableLeasehold: true, leaseYearsRemaining: 78, addProductFeeToLoan: true,
+      includeSellingCosts: true, futureMovesCount: 2, investmentTaxMode: 'gia_higher' },
+    { monthlyRent: 4500, investmentTaxMode: 'gia_basic', enableCapex: false },
+  ]) {
+    const r = runProjection({ ...defaults, ...options }, []);
+    for (const real of [false, true]) {
+      const b = real ? r.realBreakdown : r.breakdown;
+      const monthly = real ? r.effectiveMonthlyCostOwningReal : r.effectiveMonthlyCostOwning;
+      const rows = compareNetCosts(b);
+      near(rows.reduce((sum, row) => sum + row.amount, 0), monthly * defaults.horizonYears * 12, .005);
+      const gross = b.totalCashOutflowExclPrincipal + Math.max(0, b.totalOpportunityCost);
+      near(gross + Math.min(0, b.totalOpportunityCost) - b.houseAppreciation - b.mortgageInflationBenefit,
+        monthly * defaults.horizonYears * 12);
+    }
+  }
 });

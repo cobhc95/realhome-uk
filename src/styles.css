@@ -1686,6 +1686,129 @@ table.heatmap td {
   }
 }
 
+
+/* Net ownership ledger */
+.net-link {
+  display: inline-block;
+  margin-top: 7px;
+  color: var(--buy);
+  font-size: 12px;
+  font-weight: 650;
+  text-underline-offset: 3px;
+}
+.net-cost {
+  scroll-margin-top: 94px;
+  container-type: inline-size;
+}
+.net-cost .chart-title, .net-controls, .net-controls label, .net-summary, .net-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.net-cost .chart-title svg { color: var(--buy); }
+.net-controls {
+  max-width: 100%;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+.net-controls .select-input { width: auto; max-width: 190px; }
+.net-controls input.select-input { width: 110px; }
+.net-trial { margin-top: 10px; }
+.net-summary {
+  gap: 16px;
+  flex-wrap: wrap;
+  background: var(--buy-bg);
+  border: 1px solid var(--buy-border);
+  border-radius: var(--radius-md);
+  margin: 14px 0 10px;
+  padding: 12px 15px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.net-summary strong { font-size: 22px; letter-spacing: -0.03em; color: var(--buy); }
+.net-summary span, .net-table small {
+  display: block;
+  margin-top: 2px;
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--ink-secondary);
+}
+.net-equation {
+  margin: 12px 0;
+  font-size: 12px;
+  color: var(--ink-secondary);
+  overflow-wrap: anywhere;
+}
+.net-equation b { color: var(--ink); }
+.net-scroll { overflow-x: auto; }
+.net-table {
+  border-collapse: collapse;
+  width: 100%;
+  text-align: right;
+  font-size: 12.5px;
+}
+.net-table :is(th, td) {
+  padding: 8px;
+  border-bottom: 1px solid var(--border);
+}
+.net-table th { overflow-wrap: anywhere; }
+.net-table th:first-child { text-align: left; width: 48%; }
+.net-table td { white-space: nowrap; }
+.net-table thead {
+  font-size: 11px;
+  letter-spacing: .03em;
+  color: var(--ink-muted);
+  text-transform: uppercase;
+}
+.net-table tbody th { font-weight: 550; }
+.net-table tbody tr:hover { background: var(--surface-alt); }
+.net-table tfoot {
+  background: var(--surface-muted);
+  font-size: 13px;
+  font-weight: 700;
+}
+.net-table .charge { color: var(--rent); }
+
+.net-table .credit { color: var(--buy); }
+.net-label { justify-content: space-between; }
+.net-scale {
+  position: relative;
+  flex: 0 0 100px;
+  height: 12px;
+  background: linear-gradient(var(--border-strong), var(--border-strong)) center / 1px 100% no-repeat;
+}
+.net-scale i {
+  position: absolute;
+  top: 3px;
+  height: 6px;
+  background: currentColor;
+  border-radius: 2px;
+}
+.net-scale i:not(.credit, .charge) { display: none; }
+.net-scale .credit { right: 50%; }
+.net-scale .charge { left: 50%; }
+.net-explanation { margin-top: 12px; }
+@container (max-width: 680px) {
+  .net-scale { display: none; }
+  .net-summary { gap: 5px; }
+  .net-table :is(th, td) { padding: 7px 4px; }
+}
+@container (max-width: 490px) {
+  .net-table, .net-table tfoot { font-size: 11.5px; }
+  .net-table thead { font-size: 10px; }
+  .net-table th:first-child { min-width: 105px; }
+  .net-table small { font-size: 10.5px; }
+  .net-controls label { flex-wrap: wrap; }
+}
+@media (max-width: 860px) {
+  .net-cost { scroll-margin-top: 155px; padding: 14px; }
+}
+@media print {
+  .net-controls, .net-link { display: none; }
+  .net-cost { break-inside: avoid; }
+}
+
 /* Multi-Property Comparison Switcher Bar & Table */
 .property-bar {
   display: flex;

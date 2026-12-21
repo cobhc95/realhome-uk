@@ -37,6 +37,7 @@ import {
 } from './engine/leasehold';
 import { computeSensitivityMatrix, runMonteCarloSimulation, SimulationSummary } from './engine/simulation';
 import { Sidebar } from './components/Sidebar';
+import { NetCostBreakdown } from './components/NetCostBreakdown';
 import { PropertyComparePanel, SavedProperty } from './components/PropertyComparePanel';
 import {
   AnnualOutflowChart,
@@ -1109,6 +1110,7 @@ export default function App() {
               <div className="kpi-sub tabular">
                 <strong>{fmtGBP(effMonthlyBuy * 12)}/yr</strong> avg · vs <strong>{fmtGBP(effMonthlyRent)}/mo</strong> avg rent
               </div>
+              <a className="net-link" href="#net-cost">See net breakdown ↓</a>
             </div>
 
             <div className="kpi-card">
@@ -1423,6 +1425,14 @@ export default function App() {
               </div>
             </div>
           </section>
+
+          <NetCostBreakdown
+            key={activeId}
+            activeIndex={activeIdx}
+            properties={properties}
+            results={allSims.map(result => result.baseCase)}
+            grossTotal={pieTotal}
+          />
 
           {/* Main Tabbed Analytics Card */}
           <section className="tabs-card" key={`tabs-${darkTheme ? 'dark' : 'light'}`}>
