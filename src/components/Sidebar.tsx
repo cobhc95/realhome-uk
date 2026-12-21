@@ -1,0 +1,1113 @@
+import React, { useEffect, useState } from 'react';
+import { SlidersHorizontal, X } from 'lucide-react';
+import {
+  DEFAULT_HOUSEHOLD_BILLS,
+  HISTORICAL_WINDOW_PRESETS,
+  UK_BENCHMARKS,
+  cagrBetweenYears,
+} from '../data/ukData';
+import {
+  FLAT_GROWTH_PRESETS,
+  GroundRentMode,
+  LeaseExtensionStrategy,
+  TenureType,
+  estimateLeaseExtensionCost,
+  getImpliedVirtualFreehold,
+} from '../engine/leasehold';
+import { BuyerType, UKNation, calculatePurchaseTax } from '../engine/taxes';
+import { CalculatorInputs, InvestmentTaxMode, calcAnnualCapex } from '../engine/calculator';
+import { fmtGBP, fmtPct } from '../utils/format';
+
+interface SidebarProps {
+  inputs: CalculatorInputs;
+  onChange: (patch: Partial<CalculatorInputs>) => void;
+  onChangeTenure: (tenure: TenureType) => void;
+  onSelectWindow: (startYear: number, endYear: number, syncGrowth: boolean) => void;
+  mobileOpen: boolean;
+}
+
+type ModalKey = null | 'leasehold' | 'moving' | 'overlooked' | 'maintenance' | 'odds';
+
+/**
+ * Smooth free-type numeric input: keeps draft text while typing so users can freely
+ * clear, enter decimals, or enter negative values across the entire spectrum.
+ */
+const FreeNumberInput: React.FC<{
+  value: number;
+  onChange: (v: number) => void;
+  prefix?: string;
+  suffix?: string;
+  min?: number;
+  max?: number;
+  decimals?: number;
+  placeholder?: string;
+  compact?: boolean;
+}> = ({ value, onChange, prefix, suffix, min, max, decimals, placeholder, compact }) => {
+  const formatVal = (n: number) =>
+    decimals !== undefined ? String(Number(n.toFixed(decimals))) : String(n);
+  const [draft, setDraft] = useState(formatVal(value));
+  const [focused, setFocused] = useState(false);
+
+  useEffect(() => {
+    if (!focused) {
+      setDraft(formatVal(value));
+    }
+  }, [value, focused, decimals]);
+
+  const commit = (raw: string) => {
+    const cleaned = raw.replace(/[,£%\s]/g, '');
+    if (cleaned === '' || cleaned === '-' || cleaned === '.' || cleaned === '-.') return;
+    const parsed = parseFloat(cleaned);
+    if (!Number.isFinite(parsed)) return;
+    let clamped = parsed;
+    if (min !== undefined) clamped = Math.max(min, clamped);
+    if (max !== undefined) clamped = Math.min(max, clamped);
+    onChange(clamped);
+  };
+
+  return (
+    <div className={`input-box ${compact ? 'compact' : ''}`}>
+      {prefix && <span className="input-prefix">{prefix}</span>}
+      <input
+        type="text"
+        inputMode="decimal"
+        placeholder={placeholder}
+        value={focused ? draft : formatVal(value)}
+        onFocus={() => {
+          setFocused(true);
+          setDraft(formatVal(value));
+        }}
+        onChange={(e) => {
+          setDraft(e.target.value);
+          commit(e.target.value);
+        }}
+        onBlur={() => {
+          commit(draft);
+          setFocused(false);
+        }}
+      />
+      {suffix && <span className="input-suffix">{suffix}</span>}
+    </div>
+  );
+};
+
+const NumField: React.FC<{
+  label: string;
+  value: number;
+  onChange: (v: number) => void;
+  prefix?: string;
+  suffix?: string;
+  min?: number;
+  max?: number;
+  decimals?: number;
+  hint?: string;
+}> = ({ label, value, onChange, prefix, suffix, min, max, decimals, hint }) => (
+  <div className="field">
+    <span className="field-label">{label}</span>
+    <FreeNumberInput
+      value={value}
+      onChange={onChange}
+      prefix={prefix}
+      suffix={suffix}
+      min={min}
+      max={max}
+      decimals={decimals}
+      compact
+    />
+    {hint && <p className="field-hint">{hint}</p>}
+  </div>
+);
+
+const HybridField: React.FC<{
+  label: string;
+  value: number;
+  onChange: (v: number) => void;
+  prefix?: string;
+  suffix?: string;
+  sliderMin: number;
+  sliderMax: number;
+  sliderStep: number;
+  inputMin?: number;
+  inputMax?: number;
+  decimals?: number;
+  rightBadge?: React.ReactNode;
+}> = ({
+  label,
+  value,
+  onChange,
+  prefix,
+  suffix,
+  sliderMin,
+  sliderMax,
+  sliderStep,
+  inputMin,
+  inputMax,
+  decimals,
+  rightBadge,
+}) => (
+  <div className="field" style={{ gap: 3 }}>
+    <div className="field-row">
+      <span className="field-label">{label}</span>
+      {rightBadge}
+    </div>
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+      <div style={{ width: 108, flexShrink: 0 }}>
+        <FreeNumberInput
+          value={value}
+          onChange={onChange}
+          prefix={prefix}
+          suffix={suffix}
+          min={inputMin}
+          max={inputMax}
+          decimals={decimals}
+          compact
+        />
+      </div>
+      <input
+        type="range"
+        min={sliderMin}
+        max={sliderMax}
+        step={sliderStep}
+        value={Math.min(sliderMax, Math.max(sliderMin, value))}
+        onChange={(e) => onChange(Number(e.target.value))}
+      />
+    </div>
+  </div>
+);
+
+const YEARS_LIST = Array.from({ length: 51 }, (_, i) => 1975 + i);
+
+export const Sidebar: React.FC<SidebarProps> = ({
+  inputs,
+  onChange,
+  onChangeTenure,
+  onSelectWindow,
+  mobileOpen,
+}) => {
+  const [openModal, setOpenModal] = useState<ModalKey>(null);
+
+  const taxPreview = calculatePurchaseTax(
+    inputs.propertyPrice,
+    inputs.nation,
+    inputs.buyerType,
+    inputs.nonResidentSurcharge
+  );
+  const depositGBP = Math.round(inputs.propertyPrice * (inputs.depositPct / 100));
+  const loanGBP = Math.max(0, inputs.propertyPrice - depositGBP);
+  const annualCapex = calcAnnualCapex(inputs.capexItems);
+  const activeWindowCagr = cagrBetweenYears(inputs.historicalStartYear, inputs.historicalEndYear);
+  const isLeasehold = inputs.tenure !== 'freehold_house';
+  const isFlat = inputs.tenure === 'leasehold_flat';
+
+  const extToday = isLeasehold
+    ? estimateLeaseExtensionCost({
+        virtualFreeholdValue: getImpliedVirtualFreehold(inputs.propertyPrice, inputs.leaseYearsRemaining),
+        yearsRemaining: inputs.leaseYearsRemaining,
+        currentGroundRent: inputs.groundRentAnnual,
+        groundRentMode: inputs.groundRentMode,
+        inflationPct: inputs.generalInflationPct,
+        doublingIntervalYears: inputs.groundRentDoublingYears,
+        professionalFees: inputs.leaseExtensionProfFees,
+        isHouse: inputs.tenure === 'leasehold_house',
+      })
+    : null;
+
+  const toggleCapexItem = (
+    id: string,
+    field: 'enabled' | 'replacementCost' | 'lifespanYears',
+    val: boolean | number
+  ) => {
+    onChange({
+      capexItems: inputs.capexItems.map((item) =>
+        item.id === id ? { ...item, [field]: val } : item
+      ),
+    });
+  };
+
+  const activeOverlookedCount = [
+    inputs.enableMortgageFees,
+    inputs.enableInsurance,
+    inputs.enableLeasehold || isLeasehold,
+    inputs.enableCapex,
+    inputs.enableCouncilTaxDelta,
+  ].filter(Boolean).length;
+
+  const totalBillsMonthly = inputs.householdBills
+    .filter((b) => b.enabled)
+    .reduce((sum, b) => sum + b.monthlyCost, 0);
+
+  const updateBill = (id: string, patch: Partial<{ enabled: boolean; monthlyCost: number }>) => {
+    onChange({
+      householdBills: inputs.householdBills.map((b) => (b.id === id ? { ...b, ...patch } : b)),
+    });
+  };
+
+  return (
+    <>
+      <section
+        className={`control-deck ${mobileOpen ? 'open' : ''}`}
+        aria-label="Calculator Controls"
+      >
+        {/* ROW 1: Property & Mortgage | Growth, History & Risk */}
+        <div className="deck-row">
+          {/* Card 1: Property & Mortgage */}
+          <div className="deck-card">
+            <div className="deck-card-head">
+              <span className="deck-card-title">🏠 Property &amp; Mortgage</span>
+              <div className="segmented" style={{ padding: 2, width: '100%' }}>
+                <button
+                  type="button"
+                  style={{ flex: 1, fontSize: 11.5, padding: '5px 6px' }}
+                  className={inputs.tenure === 'freehold_house' ? 'active' : ''}
+                  onClick={() => onChangeTenure('freehold_house')}
+                >
+                  Freehold
+                </button>
+                <button
+                  type="button"
+                  style={{ flex: 1, fontSize: 11.5, padding: '5px 6px' }}
+                  className={inputs.tenure === 'leasehold_flat' ? 'active' : ''}
+                  onClick={() => onChangeTenure('leasehold_flat')}
+                >
+                  LH Flat
+                </button>
+                <button
+                  type="button"
+                  style={{ flex: 1, fontSize: 11.5, padding: '5px 6px' }}
+                  className={inputs.tenure === 'leasehold_house' ? 'active' : ''}
+                  onClick={() => onChangeTenure('leasehold_house')}
+                >
+                  LH House
+                </button>
+              </div>
+            </div>
+
+            <HybridField
+              label="Price (£k — e.g. 250)"
+              value={Number((inputs.propertyPrice / 1000).toFixed(2))}
+              onChange={(k) => onChange({ propertyPrice: Math.max(10000, Math.round(k * 1000)) })}
+              prefix="£"
+              suffix="k"
+              sliderMin={75}
+              sliderMax={1500}
+              sliderStep={5}
+              inputMin={10}
+              inputMax={25000}
+              decimals={1}
+              rightBadge={
+                <span className="tabular" style={{ fontSize: 11, fontWeight: 700, color: '#0f766e' }}>
+                  {fmtGBP(inputs.propertyPrice)}
+                </span>
+              }
+            />
+
+            <div className="field" style={{ gap: 3 }}>
+              <div className="field-row">
+                <span className="field-label">Deposit (% or £)</span>
+                <span className="tabular" style={{ fontSize: 10.5, color: '#6c7686' }}>
+                  Loan {fmtGBP(loanGBP)}
+                </span>
+              </div>
+              <div className="deck-grid-2">
+                <FreeNumberInput
+                  value={inputs.depositPct}
+                  onChange={(pct) => onChange({ depositPct: Math.max(0, Math.min(100, pct)) })}
+                  suffix="%"
+                  min={0}
+                  max={100}
+                  decimals={1}
+                  compact
+                />
+                <FreeNumberInput
+                  value={depositGBP}
+                  onChange={(gbp) => {
+                    const pct = inputs.propertyPrice > 0 ? (gbp / inputs.propertyPrice) * 100 : 0;
+                    onChange({ depositPct: Math.max(0, Math.min(100, Number(pct.toFixed(2)))) });
+                  }}
+                  prefix="£"
+                  min={0}
+                  max={inputs.propertyPrice}
+                  decimals={0}
+                  compact
+                />
+              </div>
+            </div>
+
+            <div className="deck-grid-5">
+              <div className="field">
+                <span className="field-label">Nation</span>
+                <select
+                  className="select-input compact"
+                  value={inputs.nation}
+                  onChange={(e) => onChange({ nation: e.target.value as UKNation })}
+                >
+                  <option value="england_ni">Eng/NI</option>
+                  <option value="scotland">Scot</option>
+                  <option value="wales">Wales</option>
+                </select>
+              </div>
+              <div className="field">
+                <span className="field-label">Buyer</span>
+                <select
+                  className="select-input compact"
+                  value={inputs.buyerType}
+                  onChange={(e) => onChange({ buyerType: e.target.value as BuyerType })}
+                >
+                  <option value="ftb">FTB</option>
+                  <option value="mover">Mover</option>
+                  <option value="additional">BTL</option>
+                </select>
+              </div>
+              <NumField
+                label="Rate %"
+                value={inputs.initialRatePct}
+                onChange={(v) => onChange({ initialRatePct: Math.max(0, Math.min(25, v)) })}
+                suffix="%"
+                decimals={2}
+              />
+            </div>
+
+            <div className="deck-grid-5">
+              <NumField
+                label="Term"
+                value={inputs.mortgageTermYears}
+                onChange={(v) => onChange({ mortgageTermYears: Math.max(1, Math.min(45, v)) })}
+                suffix="y"
+                decimals={0}
+              />
+              <NumField
+                label="Own For"
+                value={inputs.horizonYears}
+                onChange={(v) => onChange({ horizonYears: Math.max(1, Math.min(40, Math.round(v))) })}
+                suffix="y"
+                decimals={0}
+              />
+              <NumField
+                label="Fix (y)"
+                value={inputs.fixedPeriodYears}
+                onChange={(v) => onChange({ fixedPeriodYears: Math.max(0, Math.min(25, v)) })}
+                suffix="y"
+                decimals={0}
+              />
+            </div>
+
+            <div className="deck-foot-line">
+              <span className="mini-pill tabular" style={{ fontSize: 11.5 }}>
+                {taxPreview.taxName}: {fmtGBP(taxPreview.total)}
+              </span>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, color: '#5a6475' }}>
+                After fix:
+                <span style={{ width: 68 }}>
+                  <FreeNumberInput
+                    value={inputs.followOnRatePct}
+                    onChange={(v) => onChange({ followOnRatePct: Math.max(0, Math.min(25, v)) })}
+                    suffix="%"
+                    decimals={2}
+                    compact
+                  />
+                </span>
+              </span>
+            </div>
+          </div>
+
+          {/* Card 2: Growth, History & Risk */}
+          <div className="deck-card">
+            <div className="deck-card-head">
+              <span className="deck-card-title">📈 Growth &amp; History</span>
+              <span className="accordion-badge tabular">
+                {fmtPct(inputs.housePriceGrowthPct + (isFlat ? inputs.flatGrowthAdjustmentPct : 0), 2)}/yr
+              </span>
+            </div>
+
+            <div className="preset-row" style={{ gap: 5 }}>
+              {HISTORICAL_WINDOW_PRESETS.map((p) => {
+                const isActive =
+                  inputs.historicalStartYear === p.startYear &&
+                  inputs.historicalEndYear === p.endYear &&
+                  Math.abs(inputs.housePriceGrowthPct - p.cagrPct) < 0.05;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    title={`${p.label}: ${fmtPct(p.cagrPct, 2)}/yr — ${p.description}`}
+                    className={`preset-pill ${isActive ? 'active' : ''}`}
+                    style={{ fontSize: 11.5, padding: '4px 8px' }}
+                    onClick={() => onSelectWindow(p.startYear, p.endYear, true)}
+                  >
+                    {p.shortLabel}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="deck-grid-2">
+              <div className="field">
+                <span className="field-label">From Yr</span>
+                <select
+                  className="select-input compact"
+                  value={inputs.historicalStartYear}
+                  onChange={(e) => {
+                    const start = Number(e.target.value);
+                    onSelectWindow(start, Math.max(start + 1, inputs.historicalEndYear), true);
+                  }}
+                >
+                  {YEARS_LIST.filter((y) => y < 2025).map((y) => (
+                    <option key={y} value={y}>{y}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="field">
+                <span className="field-label">To Yr</span>
+                <select
+                  className="select-input compact"
+                  value={inputs.historicalEndYear}
+                  onChange={(e) => {
+                    const end = Number(e.target.value);
+                    onSelectWindow(Math.min(end - 1, inputs.historicalStartYear), end, true);
+                  }}
+                >
+                  {YEARS_LIST.filter((y) => y > inputs.historicalStartYear).map((y) => (
+                    <option key={y} value={y}>{y}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <HybridField
+              label="Expected Growth / yr"
+              value={inputs.housePriceGrowthPct}
+              onChange={(v) => onChange({ housePriceGrowthPct: Math.max(-20, Math.min(25, v)) })}
+              suffix="%"
+              sliderMin={-4}
+              sliderMax={10}
+              sliderStep={0.1}
+              inputMin={-20}
+              inputMax={25}
+              decimals={2}
+            />
+
+            <div className="preset-row" style={{ gap: 5 }}>
+              <button
+                type="button"
+                className={`preset-pill ${Math.abs(inputs.housePriceGrowthPct - 2.35) < 0.05 ? 'active' : ''}`}
+                style={{ fontSize: 11.5, padding: '4px 8px' }}
+                onClick={() => onChange({ housePriceGrowthPct: 2.35 })}
+              >
+                Real 2.35%
+              </button>
+              <button
+                type="button"
+                className={`preset-pill ${Math.abs(inputs.housePriceGrowthPct - 0) < 0.05 ? 'active' : ''}`}
+                style={{ fontSize: 11.5, padding: '4px 8px' }}
+                onClick={() => onChange({ housePriceGrowthPct: 0 })}
+              >
+                Flat 0%
+              </button>
+              <button
+                type="button"
+                className={`preset-pill ${Math.abs(inputs.housePriceGrowthPct + 2) < 0.05 ? 'active' : ''}`}
+                style={{ fontSize: 11.5, padding: '4px 8px' }}
+                onClick={() => onChange({ housePriceGrowthPct: -2 })}
+              >
+                Crash -2%
+              </button>
+            </div>
+
+            <div className="deck-foot-line">
+              <span style={{ fontSize: 11.5, color: '#6c7686' }}>
+                {inputs.historicalStartYear}–{inputs.historicalEndYear}: {fmtPct(activeWindowCagr, 2)}/yr
+              </span>
+              <button
+                type="button"
+                className="preset-pill"
+                style={{ fontSize: 11.5, padding: '4px 9px' }}
+                onClick={() => setOpenModal('odds')}
+              >
+                🎲 {inputs.simulationMode === 'historical' ? 'History Risk' : 'Custom Odds'}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* ROW 2: Opportunity Cost | Equivalent Rent */}
+        <div className="deck-row">
+          {/* Card 3A: Opportunity Cost */}
+          <div className="deck-card">
+            <div className="deck-card-head">
+              <span className="deck-card-title">💰 Opportunity Cost</span>
+              <span className="mini-pill warn tabular" style={{ fontSize: 11.5 }}>{fmtPct(inputs.investmentReturnPct, 1)}/yr</span>
+            </div>
+            <div className="segmented" style={{ width: '100%', padding: 3 }}>
+              <button
+                type="button"
+                style={{ flex: 1, fontSize: 11.5, padding: '5px 4px' }}
+                className={inputs.opportunityMode === 'savings' ? 'active' : ''}
+                onClick={() => onChange({ opportunityMode: 'savings', investmentReturnPct: 4.0 })}
+              >
+                Savings 4%
+              </button>
+              <button
+                type="button"
+                style={{ flex: 1, fontSize: 11.5, padding: '5px 4px' }}
+                className={inputs.opportunityMode === 'stocks' ? 'active' : ''}
+                onClick={() => onChange({ opportunityMode: 'stocks', investmentReturnPct: 8.5 })}
+              >
+                Stocks 8.5%
+              </button>
+              <button
+                type="button"
+                style={{ flex: 1, fontSize: 11.5, padding: '5px 4px' }}
+                className={inputs.opportunityMode === 'custom' ? 'active' : ''}
+                onClick={() => onChange({ opportunityMode: 'custom' })}
+              >
+                Custom
+              </button>
+            </div>
+            <p className="field-hint">
+              Return your deposit &amp; monthly difference would earn elsewhere.
+            </p>
+            <div className="deck-grid-2">
+              <NumField
+                label="Return %"
+                value={inputs.investmentReturnPct}
+                onChange={(v) => onChange({ investmentReturnPct: Math.max(-10, Math.min(30, v)) })}
+                suffix="%"
+                decimals={2}
+              />
+              <div className="field">
+                <span className="field-label">Tax Drag</span>
+                <select
+                  className="select-input compact"
+                  value={inputs.investmentTaxMode}
+                  onChange={(e) => onChange({ investmentTaxMode: e.target.value as InvestmentTaxMode })}
+                >
+                  <option value="isa">ISA (0%)</option>
+                  <option value="gia_basic">18% CGT</option>
+                  <option value="gia_higher">24% CGT</option>
+                </select>
+              </div>
+            </div>
+            {inputs.opportunityMode !== 'savings' && (
+              <label className="toggle-label" style={{ fontWeight: 500, fontSize: 11.5, marginTop: 2 }}>
+                <input
+                  type="checkbox"
+                  checked={inputs.enableStockCorrelation}
+                  onChange={(e) => onChange({ enableStockCorrelation: e.target.checked })}
+                />
+                <span>Stocks dip in house crashes (realistic)</span>
+              </label>
+            )}
+          </div>
+
+          {/* Card 3B: Equivalent Rent */}
+          <div className="deck-card">
+            <div className="deck-card-head">
+              <span className="deck-card-title">🔑 Equivalent Rent</span>
+              <span className="tabular" style={{ fontSize: 11, fontWeight: 700, color: '#b45309' }}>
+                {fmtGBP(inputs.monthlyRent)}/mo
+              </span>
+            </div>
+            <HybridField
+              label="Monthly Rent"
+              value={inputs.monthlyRent}
+              onChange={(v) => onChange({ monthlyRent: Math.max(0, v) })}
+              prefix="£"
+              sliderMin={400}
+              sliderMax={4500}
+              sliderStep={25}
+              inputMin={0}
+              inputMax={50000}
+              decimals={0}
+            />
+            <div className="deck-grid-2">
+              <NumField
+                label="Rent Rise %"
+                value={inputs.rentGrowthPct}
+                onChange={(v) => onChange({ rentGrowthPct: v })}
+                suffix="%"
+                decimals={1}
+              />
+              <NumField
+                label="Inflation %"
+                value={inputs.generalInflationPct}
+                onChange={(v) => onChange({ generalInflationPct: v })}
+                suffix="%"
+                decimals={1}
+              />
+            </div>
+            <p className="field-hint">
+              UK ONS avg ~£1,415/mo · London ~£2,351 · NW ~£982
+            </p>
+          </div>
+        </div>
+
+        {/* ROW 3: Spacious 2x2 Customisation Tiles */}
+        <div className="deck-card">
+          <div className="deck-card-head">
+            <span className="deck-card-title">⚙️ Costs &amp; Customisations</span>
+            <span style={{ fontSize: 11.5, color: '#6c7686' }}>Click any card to edit</span>
+          </div>
+          <div className="tile-grid">
+            <button
+              type="button"
+              className="option-tile"
+              onClick={() => setOpenModal('maintenance')}
+            >
+              <span className="option-tile-label">🔧 Maintenance Rate</span>
+              <strong className="option-tile-val tabular">
+                {inputs.maintenanceMode === 'percent'
+                  ? `${inputs.maintenancePct.toFixed(2)}% / yr`
+                  : `${fmtGBP(inputs.maintenanceFixedAnnual)} / yr`}
+              </strong>
+              <span className="option-tile-sub tabular">
+                {inputs.maintenanceMode === 'percent'
+                  ? `${fmtGBP(inputs.propertyPrice * (inputs.maintenancePct / 100))}/yr today`
+                  : 'Fixed + inflation'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              className="option-tile"
+              onClick={() => setOpenModal('moving')}
+            >
+              <span className="option-tile-label">🚚 Moving &amp; Future Moves</span>
+              <strong className="option-tile-val tabular">
+                {inputs.futureMovesCount > 0 ? `+${inputs.futureMovesCount} extra moves` : 'Single stay'}
+              </strong>
+              <span className="option-tile-sub tabular">
+                Agent {inputs.estateAgentPct}% · Buy £{inputs.buyingConveyancing}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              className="option-tile"
+              onClick={() => setOpenModal('overlooked')}
+            >
+              <span className="option-tile-label">🧾 5 Overlooked Costs</span>
+              <strong className="option-tile-val tabular">{activeOverlookedCount} of 5 active</strong>
+              <span className="option-tile-sub tabular">
+                CapEx reserve {fmtGBP(annualCapex)}/yr
+              </span>
+            </button>
+
+            <button
+              type="button"
+              className={`option-tile ${isLeasehold && inputs.leaseYearsRemaining <= 80 ? 'tile-risk' : isLeasehold ? 'tile-active' : ''}`}
+              onClick={() => setOpenModal('leasehold')}
+            >
+              <span className="option-tile-label">🏢 Leasehold &amp; Extension</span>
+              <strong className="option-tile-val tabular">
+                {isLeasehold ? `${Math.round(inputs.leaseYearsRemaining)} yrs left` : 'Freehold House'}
+              </strong>
+              <span className="option-tile-sub tabular">
+                {isLeasehold && extToday
+                  ? `Ext ~${fmtGBP(extToday.totalExtensionCost)}`
+                  : 'Click to configure'}
+              </span>
+            </button>
+          </div>
+        </div>
+
+        {/* ROW 4: Fixed Household Expenditure / Bills (Same for Buying & Renting) */}
+        <div className="deck-card">
+          <div className="deck-card-head">
+            <span className="deck-card-title">💡 Fixed Household Bills</span>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+              <span className="mini-pill warn tabular" style={{ fontSize: 11.5 }}>
+                {fmtGBP(totalBillsMonthly)}/mo
+              </span>
+              <button
+                type="button"
+                className="preset-pill"
+                style={{ fontSize: 10.5, padding: '2px 7px' }}
+                onClick={() =>
+                  onChange({ householdBills: inputs.householdBills.map((b) => ({ ...b, enabled: true })) })
+                }
+              >
+                All
+              </button>
+              <button
+                type="button"
+                className="preset-pill"
+                style={{ fontSize: 10.5, padding: '2px 7px' }}
+                onClick={() =>
+                  onChange({ householdBills: inputs.householdBills.map((b) => ({ ...b, enabled: false })) })
+                }
+              >
+                None
+              </button>
+              <button
+                type="button"
+                className="preset-pill"
+                style={{ fontSize: 10.5, padding: '2px 7px' }}
+                onClick={() =>
+                  onChange({ householdBills: DEFAULT_HOUSEHOLD_BILLS.map((b) => ({ ...b })) })
+                }
+              >
+                Default
+              </button>
+            </div>
+          </div>
+
+          <div className="bills-grid">
+            {inputs.householdBills.map((bill) => (
+              <div
+                key={bill.id}
+                className={`bill-row ${bill.enabled ? 'enabled' : ''}`}
+              >
+                <label className="bill-check">
+                  <input
+                    type="checkbox"
+                    checked={bill.enabled}
+                    onChange={(e) => updateBill(bill.id, { enabled: e.target.checked })}
+                  />
+                  <span>
+                    {bill.emoji} {bill.label}
+                  </span>
+                </label>
+                <div style={{ width: 82, flexShrink: 0 }}>
+                  <FreeNumberInput
+                    value={bill.monthlyCost}
+                    onChange={(v) => updateBill(bill.id, { monthlyCost: Math.max(0, v) })}
+                    prefix="£"
+                    min={0}
+                    decimals={0}
+                    compact
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+          <p className="field-hint">
+            Applies equally whether buying or renting — added to monthly budget &amp; partner split without skewing Buy vs Rent.
+          </p>
+        </div>
+      </section>
+
+      {/* Clean Modal Drawers for Advanced Settings */}
+      {openModal && (
+        <div className="modal-backdrop" onClick={() => setOpenModal(null)}>
+          <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <h3>
+                <SlidersHorizontal size={16} style={{ verticalAlign: '-3px', marginRight: 7 }} />
+                {openModal === 'maintenance' && '🔧 Maintenance Rate'}
+                {openModal === 'moving' && '🚚 Moving, Selling & Future Moves'}
+                {openModal === 'overlooked' && '🧾 5 Overlooked Ownership Costs'}
+                {openModal === 'leasehold' && '🏢 Leasehold Terms & Extension'}
+                {openModal === 'odds' && '🎲 Crash / Volatility Probability Model'}
+              </h3>
+              <button type="button" className="btn" onClick={() => setOpenModal(null)}>
+                <X size={14} /> Done
+              </button>
+            </div>
+
+            <div className="modal-body">
+              {openModal === 'maintenance' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  <div className="segmented" style={{ width: '100%' }}>
+                    <button
+                      type="button"
+                      style={{ flex: 1 }}
+                      className={inputs.maintenanceMode === 'percent' ? 'active' : ''}
+                      onClick={() => onChange({ maintenanceMode: 'percent' })}
+                    >
+                      % of Property Value / yr
+                    </button>
+                    <button
+                      type="button"
+                      style={{ flex: 1 }}
+                      className={inputs.maintenanceMode === 'fixed' ? 'active' : ''}
+                      onClick={() => onChange({ maintenanceMode: 'fixed' })}
+                    >
+                      Fixed £ / yr
+                    </button>
+                  </div>
+                  {inputs.maintenanceMode === 'percent' ? (
+                    <HybridField
+                      label="Annual Maintenance (% of value)"
+                      value={inputs.maintenancePct}
+                      onChange={(v) => onChange({ maintenancePct: Math.max(0, Math.min(15, v)) })}
+                      suffix="%"
+                      sliderMin={0}
+                      sliderMax={3}
+                      sliderStep={0.05}
+                      inputMin={0}
+                      inputMax={15}
+                      decimals={2}
+                      rightBadge={
+                        <span className="mini-pill tabular">
+                          {fmtGBP(inputs.propertyPrice * (inputs.maintenancePct / 100))}/yr today
+                        </span>
+                      }
+                    />
+                  ) : (
+                    <HybridField
+                      label="Fixed Annual Maintenance (grows with inflation only)"
+                      value={inputs.maintenanceFixedAnnual}
+                      onChange={(v) => onChange({ maintenanceFixedAnnual: Math.max(0, v) })}
+                      prefix="£"
+                      sliderMin={0}
+                      sliderMax={6000}
+                      sliderStep={100}
+                      inputMin={0}
+                      inputMax={100000}
+                      decimals={0}
+                    />
+                  )}
+                  <p className="field-hint">
+                    Default is a modest fixed <strong>£1,200/yr (£100/mo)</strong> unrelated to house price growth — covers minor routine upkeep (boiler service, painting, plumbing). Major renewals (kitchen, roof, windows) live separately inside <strong>5 Overlooked → Big-Ticket CapEx Reserve</strong>.
+                  </p>
+                </div>
+              )}
+
+              {openModal === 'moving' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  <div className="grid-2">
+                    <NumField label="Buying Conveyancing" value={inputs.buyingConveyancing} onChange={(v) => onChange({ buyingConveyancing: Math.max(0, v) })} prefix="£" decimals={0} />
+                    <NumField label="RICS Survey" value={inputs.surveyCost} onChange={(v) => onChange({ surveyCost: Math.max(0, v) })} prefix="£" decimals={0} />
+                    <NumField label="Removals (Buy)" value={inputs.removalsBuyCost} onChange={(v) => onChange({ removalsBuyCost: Math.max(0, v) })} prefix="£" decimals={0} />
+                    <NumField label="Mortgage Broker Fee" value={inputs.brokerFee} onChange={(v) => onChange({ brokerFee: Math.max(0, v) })} prefix="£" decimals={0} />
+                    <NumField label="Estate Agent (Sell % inc VAT)" value={inputs.estateAgentPct} onChange={(v) => onChange({ estateAgentPct: Math.max(0, Math.min(8, v)) })} suffix="%" decimals={2} />
+                    <NumField label="Selling Conveyancing" value={inputs.sellingConveyancing} onChange={(v) => onChange({ sellingConveyancing: Math.max(0, v) })} prefix="£" decimals={0} />
+                    <NumField label="EPC Certificate" value={inputs.epcCost} onChange={(v) => onChange({ epcCost: Math.max(0, v) })} prefix="£" decimals={0} />
+                    <NumField label="Removals (Sell)" value={inputs.removalsSellCost} onChange={(v) => onChange({ removalsSellCost: Math.max(0, v) })} prefix="£" decimals={0} />
+                    <NumField label="Renter Moving Cost" value={inputs.renterMovingCost} onChange={(v) => onChange({ renterMovingCost: Math.max(0, v) })} prefix="£" decimals={0} />
+                  </div>
+                  <div className="toggle-card enabled">
+                    <div className="grid-2">
+                      <NumField label="Extra Moves Inside Horizon" value={inputs.futureMovesCount} onChange={(v) => onChange({ futureMovesCount: Math.max(0, Math.min(10, Math.round(v))) })} min={0} max={10} decimals={0} />
+                      <NumField label="ERC Penalty on Move %" value={inputs.ercPctOnMove} onChange={(v) => onChange({ ercPctOnMove: Math.max(0, Math.min(10, v)) })} suffix="%" decimals={2} />
+                    </div>
+                    <p className="field-hint">Each extra move triggers full selling fees, SDLT/LBTT/LTT, legal, survey, removals, optional ERC, and lost compounding return.</p>
+                  </div>
+                </div>
+              )}
+
+              {openModal === 'overlooked' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div className={`toggle-card ${inputs.enableMortgageFees ? 'enabled' : ''}`}>
+                    <div className="toggle-head">
+                      <label className="toggle-label">
+                        <input type="checkbox" checked={inputs.enableMortgageFees} onChange={(e) => onChange({ enableMortgageFees: e.target.checked })} />
+                        <span>1. Mortgage &amp; Remortgage Fees</span>
+                      </label>
+                    </div>
+                    {inputs.enableMortgageFees && (
+                      <>
+                        <div className="grid-2">
+                          <NumField label="Product Fee" value={inputs.mortgageProductFee} onChange={(v) => onChange({ mortgageProductFee: Math.max(0, v) })} prefix="£" decimals={0} />
+                          <NumField label="Every (yrs)" value={inputs.remortgageEveryYears} onChange={(v) => onChange({ remortgageEveryYears: Math.max(1, Math.min(15, v)) })} suffix="yrs" decimals={0} />
+                        </div>
+                        <label className="toggle-label" style={{ fontWeight: 500, fontSize: 11.5 }}>
+                          <input type="checkbox" checked={inputs.addProductFeeToLoan} onChange={(e) => onChange({ addProductFeeToLoan: e.target.checked })} />
+                          <span>Add fee to loan (compounds mortgage interest)</span>
+                        </label>
+                      </>
+                    )}
+                  </div>
+
+                  <div className={`toggle-card ${inputs.enableInsurance ? 'enabled' : ''}`}>
+                    <div className="toggle-head">
+                      <label className="toggle-label">
+                        <input type="checkbox" checked={inputs.enableInsurance} onChange={(e) => onChange({ enableInsurance: e.target.checked })} />
+                        <span>2. Buildings Insurance (~£310/yr UK avg)</span>
+                      </label>
+                    </div>
+                    {inputs.enableInsurance && (
+                      <NumField label="Annual Premium" value={inputs.buildingsInsuranceAnnual} onChange={(v) => onChange({ buildingsInsuranceAnnual: Math.max(0, v) })} prefix="£" decimals={0} />
+                    )}
+                  </div>
+
+                  <div className={`toggle-card ${inputs.enableLeasehold || isLeasehold ? 'enabled' : ''}`}>
+                    <div className="toggle-head">
+                      <label className="toggle-label">
+                        <input type="checkbox" checked={inputs.enableLeasehold || isLeasehold} onChange={(e) => onChange({ enableLeasehold: e.target.checked })} disabled={isLeasehold} />
+                        <span>3. Leasehold / Freehold Estate Charge</span>
+                      </label>
+                    </div>
+                    {(inputs.enableLeasehold || isLeasehold) && (
+                      <div className="grid-2">
+                        <NumField label="Annual Charge" value={inputs.leaseholdAnnual} onChange={(v) => onChange({ leaseholdAnnual: Math.max(0, v) })} prefix="£" decimals={0} />
+                        <NumField label="Annual Rise %" value={inputs.leaseholdGrowthPct} onChange={(v) => onChange({ leaseholdGrowthPct: v })} suffix="%" decimals={1} />
+                      </div>
+                    )}
+                  </div>
+
+                  <div className={`toggle-card ${inputs.enableCapex ? 'enabled' : ''}`}>
+                    <div className="toggle-head">
+                      <label className="toggle-label">
+                        <input type="checkbox" checked={inputs.enableCapex} onChange={(e) => onChange({ enableCapex: e.target.checked })} />
+                        <span>4. Big-Ticket CapEx Reserve</span>
+                      </label>
+                      <span className="mini-pill tabular">{fmtGBP(annualCapex)}/yr</span>
+                    </div>
+                    {inputs.enableCapex && (
+                      <div className="capex-list">
+                        <div className="capex-item" style={{ fontSize: 10, color: '#6c7686', fontWeight: 700 }}>
+                          <span /><span>Item</span><span>Cost (£)</span><span>Life (yr)</span>
+                        </div>
+                        {inputs.capexItems.map((item) => (
+                          <div key={item.id} className="capex-item">
+                            <input type="checkbox" checked={item.enabled} onChange={(e) => toggleCapexItem(item.id, 'enabled', e.target.checked)} style={{ accentColor: '#0f766e' }} />
+                            <span>{item.label}</span>
+                            <input type="number" min={0} step={250} value={item.replacementCost} onChange={(e) => toggleCapexItem(item.id, 'replacementCost', Math.max(0, Number(e.target.value) || 0))} />
+                            <input type="number" min={1} max={80} value={item.lifespanYears} onChange={(e) => toggleCapexItem(item.id, 'lifespanYears', Math.max(1, Number(e.target.value) || 1))} />
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className={`toggle-card ${inputs.enableCouncilTaxDelta ? 'enabled' : ''}`}>
+                    <div className="toggle-head">
+                      <label className="toggle-label">
+                        <input type="checkbox" checked={inputs.enableCouncilTaxDelta} onChange={(e) => onChange({ enableCouncilTaxDelta: e.target.checked })} />
+                        <span>5. Council Tax / Utility Delta vs Rental</span>
+                      </label>
+                    </div>
+                    {inputs.enableCouncilTaxDelta && (
+                      <NumField label="Extra Annual Cost" value={inputs.councilTaxDeltaAnnual} onChange={(v) => onChange({ councilTaxDeltaAnnual: Math.max(0, v) })} prefix="£" decimals={0} />
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {openModal === 'leasehold' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  <div className="segmented" style={{ width: '100%' }}>
+                    <button type="button" style={{ flex: 1 }} className={inputs.tenure === 'freehold_house' ? 'active' : ''} onClick={() => onChangeTenure('freehold_house')}>Freehold House</button>
+                    <button type="button" style={{ flex: 1 }} className={inputs.tenure === 'leasehold_flat' ? 'active' : ''} onClick={() => onChangeTenure('leasehold_flat')}>Leasehold Flat</button>
+                    <button type="button" style={{ flex: 1 }} className={inputs.tenure === 'leasehold_house' ? 'active' : ''} onClick={() => onChangeTenure('leasehold_house')}>Leasehold House</button>
+                  </div>
+
+                  <HybridField
+                    label="Years Remaining on Lease"
+                    value={inputs.leaseYearsRemaining}
+                    onChange={(v) => onChange({ leaseYearsRemaining: Math.max(5, Math.min(999, v)) })}
+                    suffix="yrs"
+                    sliderMin={40}
+                    sliderMax={150}
+                    sliderStep={1}
+                    inputMin={5}
+                    inputMax={999}
+                    decimals={0}
+                    rightBadge={
+                      inputs.leaseYearsRemaining <= 80 ? (
+                        <span className="mini-pill risk">≤80y Marriage Value!</span>
+                      ) : undefined
+                    }
+                  />
+
+                  <div className="grid-2">
+                    <div className="field">
+                      <span className="field-label">Extension Strategy</span>
+                      <select className="select-input compact" value={inputs.leaseExtensionStrategy} onChange={(e) => onChange({ leaseExtensionStrategy: e.target.value as LeaseExtensionStrategy })}>
+                        <option value="auto_82">Auto-extend at 82 yrs</option>
+                        <option value="year_1">Extend in Year 1</option>
+                        <option value="custom_year">Custom year</option>
+                        <option value="never">Never extend</option>
+                      </select>
+                    </div>
+                    <NumField label="Legal & Val. Fees" value={inputs.leaseExtensionProfFees} onChange={(v) => onChange({ leaseExtensionProfFees: Math.max(0, v) })} prefix="£" decimals={0} />
+                  </div>
+
+                  {inputs.leaseExtensionStrategy === 'custom_year' && (
+                    <NumField label="Extend in Year" value={inputs.leaseExtensionCustomYear} onChange={(v) => onChange({ leaseExtensionCustomYear: Math.max(1, Math.min(inputs.horizonYears, Math.round(v))) })} suffix="yr" decimals={0} />
+                  )}
+
+                  <div className="grid-2">
+                    <NumField label="Service Charge / yr" value={inputs.leaseholdAnnual} onChange={(v) => onChange({ leaseholdAnnual: Math.max(0, v), enableLeasehold: true })} prefix="£" decimals={0} />
+                    <NumField label="Service Charge Rise %" value={inputs.leaseholdGrowthPct} onChange={(v) => onChange({ leaseholdGrowthPct: v })} suffix="%" decimals={1} />
+                  </div>
+
+                  <div className="grid-2">
+                    <div className="field">
+                      <span className="field-label">Ground Rent Type</span>
+                      <select className="select-input compact" value={inputs.groundRentMode} onChange={(e) => onChange({ groundRentMode: e.target.value as GroundRentMode })}>
+                        <option value="peppercorn">Peppercorn (£0)</option>
+                        <option value="fixed">Fixed £/yr</option>
+                        <option value="inflation">RPI / Inflation</option>
+                        <option value="doubling">Doubling clause</option>
+                      </select>
+                    </div>
+                    {inputs.groundRentMode !== 'peppercorn' && (
+                      <NumField label="Ground Rent / yr" value={inputs.groundRentAnnual} onChange={(v) => onChange({ groundRentAnnual: Math.max(0, v) })} prefix="£" decimals={0} />
+                    )}
+                  </div>
+
+                  {inputs.groundRentMode === 'doubling' && (
+                    <NumField label="Doubles Every (Years)" value={inputs.groundRentDoublingYears} onChange={(v) => onChange({ groundRentDoublingYears: Math.max(5, Math.min(50, Math.round(v))) })} suffix="yrs" decimals={0} />
+                  )}
+
+                  {isFlat && (
+                    <div className="field">
+                      <HybridField
+                        label="Flat vs House Growth Lag"
+                        value={inputs.flatGrowthAdjustmentPct}
+                        onChange={(v) => onChange({ flatGrowthAdjustmentPct: Math.max(-10, Math.min(10, v)) })}
+                        suffix="%"
+                        sliderMin={-4}
+                        sliderMax={2}
+                        sliderStep={0.1}
+                        inputMin={-10}
+                        inputMax={10}
+                        decimals={2}
+                      />
+                      <div className="preset-row">
+                        {FLAT_GROWTH_PRESETS.map((fp) => (
+                          <button key={fp.label} type="button" className={`preset-pill ${Math.abs(inputs.flatGrowthAdjustmentPct - fp.delta) < 0.05 ? 'active' : ''}`} onClick={() => onChange({ flatGrowthAdjustmentPct: fp.delta })}>
+                            {fp.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {extToday && (
+                    <div className="info-banner tabular">
+                      <strong>Estimated extension cost today: {fmtGBP(extToday.totalExtensionCost)}</strong> ({extToday.marriageValueApplies ? `incl. ${fmtGBP(extToday.marriageValueShare50)} 50% marriage value` : '£0 marriage value above 80 yrs'}).
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {openModal === 'odds' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  <div className="segmented" style={{ width: '100%' }}>
+                    <button type="button" style={{ flex: 1 }} className={inputs.simulationMode === 'historical' ? 'active' : ''} onClick={() => onChange({ simulationMode: 'historical' })}>
+                      UK Historical Volatility
+                    </button>
+                    <button type="button" style={{ flex: 1 }} className={inputs.simulationMode === 'custom_regimes' ? 'active' : ''} onClick={() => onChange({ simulationMode: 'custom_regimes' })}>
+                      Custom Crash / Flat Odds
+                    </button>
+                  </div>
+                  {inputs.simulationMode === 'historical' ? (
+                    <label className="toggle-label" style={{ fontWeight: 500, fontSize: 12 }}>
+                      <input type="checkbox" checked={inputs.bootstrapFromSelectedWindow} onChange={(e) => onChange({ bootstrapFromSelectedWindow: e.target.checked })} />
+                      <span>Sample crash volatility from {inputs.historicalStartYear}–{inputs.historicalEndYear} only (unchecked = full 50-yr crash risk including 1990 &amp; 2008).</span>
+                    </label>
+                  ) : (
+                    <div className="toggle-card enabled">
+                      <div className="grid-2">
+                        <NumField label="Crash Year Chance %" value={inputs.customCrashProbPct} onChange={(v) => onChange({ customCrashProbPct: Math.max(0, Math.min(80, v)) })} suffix="%" />
+                        <NumField label="Crash Avg Drop %" value={inputs.customCrashReturnPct} onChange={(v) => onChange({ customCrashReturnPct: Math.min(0, Math.max(-40, v)) })} suffix="%" decimals={1} />
+                        <NumField label="Flat Year Chance %" value={inputs.customFlatProbPct} onChange={(v) => onChange({ customFlatProbPct: Math.max(0, Math.min(80, v)) })} suffix="%" />
+                        <NumField label="Flat Avg Return %" value={inputs.customFlatReturnPct} onChange={(v) => onChange({ customFlatReturnPct: v })} suffix="%" decimals={1} />
+                      </div>
+                      <p className="field-hint">
+                        Growth years ({Math.max(0, 100 - inputs.customCrashProbPct - inputs.customFlatProbPct)}%) auto-calibrate so the weighted average matches {fmtPct(inputs.housePriceGrowthPct, 2)}/yr.
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+};
