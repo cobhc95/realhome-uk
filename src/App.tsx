@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Home,
   SlidersHorizontal,
@@ -13,6 +13,11 @@ import {
   AlertTriangle,
   Info,
   Building2,
+  Plus,
+  X,
+  Scale,
+  Edit3,
+  Copy,
 } from 'lucide-react';
 import {
   DEFAULT_CAPEX_ITEMS,
@@ -33,8 +38,9 @@ import {
   estimateLeaseExtensionCost,
   getImpliedVirtualFreehold,
 } from './engine/leasehold';
-import { computeSensitivityMatrix, runMonteCarloSimulation } from './engine/simulation';
+import { computeSensitivityMatrix, runMonteCarloSimulation, SimulationSummary } from './engine/simulation';
 import { Sidebar } from './components/Sidebar';
+import { PropertyComparePanel, SavedProperty } from './components/PropertyComparePanel';
 import {
   AnnualOutflowChart,
   CostBreakdownChart,
@@ -49,6 +55,117 @@ import {
 import { deflate, fmtCompactGBP, fmtGBP, fmtPct } from './utils/format';
 
 const STORAGE_KEY = 'realhome_uk_inputs_v8';
+const STORAGE_KEY_PROPS = 'realhome_uk_properties_v1';
+
+const PROPERTY_COLORS = [
+  '#14b8a6',
+  '#6366f1',
+  '#f59e0b',
+  '#fb7185',
+  '#38bdf8',
+  '#a855f7',
+  '#22c55e',
+  '#f97316',
+];
+
+// Settings shared across ALL saved properties (e.g., stay duration, growth, opportunity cost, display mode).
+// Everything NOT listed here (price, rent, extra Buy+/Rent+ difference vs rent, bills, leasehold, maintenance, deposit, etc.)
+// is saved independently per property!
+const SHARED_INPUT_KEYS: (keyof CalculatorInputs)[] = [
+  'horizonYears',
+  'housePriceGrowthPct',
+  'historicalStartYear',
+  'historicalEndYear',
+  'bootstrapFromSelectedWindow',
+  'simulationMode',
+  'customCrashProbPct',
+  'customCrashReturnPct',
+  'customFlatProbPct',
+  'customFlatReturnPct',
+  'monteCarloRuns',
+  'rentGrowthPct',
+  'generalInflationPct',
+  'opportunityMode',
+  'investmentReturnPct',
+  'enableStockCorrelation',
+  'investmentTaxMode',
+  'buyerType',
+  'nonResidentSurcharge',
+  'showRealTerms',
+  'coBuyerEnabled',
+  'partnerAName',
+  'partnerBName',
+  'partnerASharePct',
+];
+
+function nextPropertyLabel(existing: SavedProperty[]): string {
+  const used = new Set(existing.map((p) => p.label.trim().toLowerCase()));
+  for (let i = 0; i < 26; i++) {
+    const candidate = `Property ${String.fromCharCode(65 + i)}`;
+    if (!used.has(candidate.toLowerCase())) return candidate;
+  }
+  let n = existing.length + 1;
+  while (used.has(`property ${n}`)) n++;
+  return `Property ${n}`;
+}
+
+function nextPropertyColor(existing: SavedProperty[]): string {
+  const counts = PROPERTY_COLORS.map((c) => existing.filter((p) => p.color === c).length);
+  const minCount = Math.min(...counts);
+  const idx = counts.indexOf(minCount);
+  return PROPERTY_COLORS[idx >= 0 ? idx : existing.length % PROPERTY_COLORS.length];
+}
+
+function normalizeInputs(raw: Partial<CalculatorInputs>): CalculatorInputs {
+  return {
+    ...DEFAULT_INPUTS,
+    ...raw,
+    capexItems: Array.isArray(raw.capexItems) ? raw.capexItems.map((c) => ({ ...c })) : DEFAULT_CAPEX_ITEMS.map((c) => ({ ...c })),
+    householdBills: Array.isArray(raw.householdBills) ? raw.householdBills.map((b) => ({ ...b })) : DEFAULT_HOUSEHOLD_BILLS.map((b) => ({ ...b })),
+    extraBuyingCosts: Array.isArray(raw.extraBuyingCosts) ? raw.extraBuyingCosts.map((e) => ({ ...e })) : DEFAULT_EXTRA_BUYING_COSTS.map((e) => ({ ...e })),
+  };
+}
+
+function cloneInputsDeep(src: CalculatorInputs): CalculatorInputs {
+  return {
+    ...src,
+    capexItems: src.capexItems.map((c) => ({ ...c })),
+    householdBills: src.householdBills.map((b) => ({ ...b })),
+    extraBuyingCosts: src.extraBuyingCosts.map((e) => ({ ...e })),
+  };
+}
+
+function loadInitialProperties(): { properties: SavedProperty[]; activeId: string } {
+  try {
+    const rawProps = localStorage.getItem(STORAGE_KEY_PROPS);
+    if (rawProps) {
+      const parsed = JSON.parse(rawProps);
+      if (Array.isArray(parsed.properties) && parsed.properties.length > 0) {
+        const properties: SavedProperty[] = parsed.properties.map((p: Partial<SavedProperty>, idx: number) => ({
+          id: typeof p.id === 'string' && p.id ? p.id : `prop_${Date.now()}_${idx}`,
+          label: typeof p.label === 'string' && p.label.trim() ? p.label.trim() : `Property ${String.fromCharCode(65 + (idx % 26))}`,
+          color: typeof p.color === 'string' && p.color ? p.color : PROPERTY_COLORS[idx % PROPERTY_COLORS.length],
+          inputs: normalizeInputs(p.inputs ?? {}),
+        }));
+        const activeExists = properties.some((p) => p.id === parsed.activeId);
+        return {
+          properties,
+          activeId: activeExists ? parsed.activeId : properties[0].id,
+        };
+      }
+    }
+  } catch {
+    // fallback to single-property migration
+  }
+  const migrated = loadInitialInputs();
+  const first: SavedProperty = {
+    id: 'prop_a',
+    label: 'Property A',
+    color: PROPERTY_COLORS[0],
+    inputs: migrated,
+  };
+  return { properties: [first], activeId: first.id };
+}
 
 const DEFAULT_INPUTS: CalculatorInputs = {
   propertyPrice: 250000, // £250k default
@@ -158,7 +275,7 @@ function loadInitialInputs(): CalculatorInputs {
   }
 }
 
-type ActiveTab = 'wealth' | 'breakdown' | 'history' | 'leasehold' | 'ledger' | 'overlooked';
+type ActiveTab = 'wealth' | 'breakdown' | 'history' | 'leasehold' | 'ledger' | 'overlooked' | 'compare';
 
 export default function App() {
   const [darkTheme, setDarkTheme] = useState<boolean>(() => {
@@ -181,7 +298,12 @@ export default function App() {
     }
   }, [darkTheme]);
 
-  const [inputs, setInputs] = useState<CalculatorInputs>(loadInitialInputs);
+  const [propState, setPropState] = useState<{ properties: SavedProperty[]; activeId: string }>(loadInitialProperties);
+  const { properties, activeId } = propState;
+  const activeProperty = properties.find((p) => p.id === activeId) ?? properties[0];
+  const inputs = activeProperty.inputs;
+  const [editingPropId, setEditingPropId] = useState<string | null>(null);
+  const [editingPropName, setEditingPropName] = useState<string>('');
   const [activeTab, setActiveTab] = useState<ActiveTab>('wealth');
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [leftPanelPx, setLeftPanelPx] = useState<number | null>(() => {
@@ -239,51 +361,143 @@ export default function App() {
 
   useEffect(() => {
     try {
+      localStorage.setItem(STORAGE_KEY_PROPS, JSON.stringify(propState));
       localStorage.setItem(STORAGE_KEY, JSON.stringify(inputs));
     } catch {
       // ignore storage quota errors
     }
-  }, [inputs]);
+  }, [propState, inputs]);
 
   const updateInputs = (patch: Partial<CalculatorInputs>) => {
-    setInputs((prev) => ({ ...prev, ...patch }));
+    const sharedPatch: Partial<CalculatorInputs> = {};
+    const localPatch: Partial<CalculatorInputs> = {};
+    (Object.keys(patch) as (keyof CalculatorInputs)[]).forEach((k) => {
+      if (SHARED_INPUT_KEYS.includes(k)) {
+        (sharedPatch as Record<string, unknown>)[k] = patch[k];
+      } else {
+        (localPatch as Record<string, unknown>)[k] = patch[k];
+      }
+    });
+    const hasShared = Object.keys(sharedPatch).length > 0;
+    const hasLocal = Object.keys(localPatch).length > 0;
+
+    setPropState((prev) => ({
+      ...prev,
+      properties: prev.properties.map((p) => {
+        const isActive = p.id === prev.activeId;
+        if (isActive && (hasShared || hasLocal)) {
+          return { ...p, inputs: { ...p.inputs, ...sharedPatch, ...localPatch } };
+        }
+        if (!isActive && hasShared) {
+          return { ...p, inputs: { ...p.inputs, ...sharedPatch } };
+        }
+        return p;
+      }),
+    }));
+  };
+
+  const handleAddProperty = (sourceId?: string) => {
+    const newId = `prop_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    setPropState((prev) => {
+      const source = prev.properties.find((p) => p.id === (sourceId ?? prev.activeId)) ?? prev.properties[0];
+      const next: SavedProperty = {
+        id: newId,
+        label: nextPropertyLabel(prev.properties),
+        color: nextPropertyColor(prev.properties),
+        inputs: cloneInputsDeep(source.inputs),
+      };
+      return {
+        properties: [...prev.properties, next],
+        activeId: newId,
+      };
+    });
+  };
+
+  const handleRemoveProperty = (id: string) => {
+    setPropState((prev) => {
+      if (prev.properties.length <= 1) return prev;
+      const nextProps = prev.properties.filter((p) => p.id !== id);
+      const nextActive = prev.activeId === id ? nextProps[0].id : prev.activeId;
+      return { properties: nextProps, activeId: nextActive };
+    });
+  };
+
+  const handleSelectProperty = (id: string) => {
+    setPropState((prev) => ({ ...prev, activeId: id }));
+    const target = properties.find((p) => p.id === id);
+    if (target && target.inputs.tenure === 'freehold_house' && activeTab === 'leasehold') {
+      setActiveTab('wealth');
+    }
+  };
+
+  const startRenameProperty = (p: SavedProperty) => {
+    setEditingPropId(p.id);
+    setEditingPropName(p.label);
+  };
+
+  const commitRenameProperty = () => {
+    if (!editingPropId) return;
+    const trimmed = editingPropName.trim();
+    if (trimmed) {
+      setPropState((prev) => ({
+        ...prev,
+        properties: prev.properties.map((p) =>
+          p.id === editingPropId ? { ...p, label: trimmed } : p
+        ),
+      }));
+    }
+    setEditingPropId(null);
   };
 
   const handleChangeTenure = (tenure: TenureType) => {
-    setInputs((prev) => {
-      if (tenure === 'leasehold_flat') {
+    setPropState((prev) => ({
+      ...prev,
+      properties: prev.properties.map((p) => {
+        if (p.id !== prev.activeId) return p;
+        const cur = p.inputs;
+        if (tenure === 'leasehold_flat') {
+          return {
+            ...p,
+            inputs: {
+              ...cur,
+              tenure,
+              enableLeasehold: true,
+              buyingConveyancing: 2850, // +£350 typical leasehold legal work
+              leaseholdAnnual: cur.leaseholdAnnual > 0 ? cur.leaseholdAnnual : UK_BENCHMARKS.avgLeaseholdServiceCharge,
+              capexItems: cur.capexItems.map((item) =>
+                item.id === 'roof' || item.id === 'windows' ? { ...item, enabled: false } : item
+              ),
+            },
+          };
+        }
+        if (tenure === 'leasehold_house') {
+          return {
+            ...p,
+            inputs: {
+              ...cur,
+              tenure,
+              enableLeasehold: false,
+              buyingConveyancing: 2800,
+              capexItems: cur.capexItems.map((item) =>
+                item.id === 'roof' || item.id === 'windows' ? { ...item, enabled: true } : item
+              ),
+            },
+          };
+        }
         return {
-          ...prev,
-          tenure,
-          enableLeasehold: true,
-          buyingConveyancing: 2850, // +£350 typical leasehold legal work
-          leaseholdAnnual: prev.leaseholdAnnual > 0 ? prev.leaseholdAnnual : UK_BENCHMARKS.avgLeaseholdServiceCharge,
-          capexItems: prev.capexItems.map((item) =>
-            item.id === 'roof' || item.id === 'windows' ? { ...item, enabled: false } : item
-          ),
+          ...p,
+          inputs: {
+            ...cur,
+            tenure,
+            enableLeasehold: false,
+            buyingConveyancing: UK_BENCHMARKS.avgConveyancingBuy,
+            capexItems: cur.capexItems.map((item) =>
+              item.id === 'roof' || item.id === 'windows' ? { ...item, enabled: true } : item
+            ),
+          },
         };
-      }
-      if (tenure === 'leasehold_house') {
-        return {
-          ...prev,
-          tenure,
-          enableLeasehold: false,
-          buyingConveyancing: 2800,
-          capexItems: prev.capexItems.map((item) =>
-            item.id === 'roof' || item.id === 'windows' ? { ...item, enabled: true } : item
-          ),
-        };
-      }
-      return {
-        ...prev,
-        tenure,
-        enableLeasehold: false,
-        buyingConveyancing: UK_BENCHMARKS.avgConveyancingBuy,
-        capexItems: prev.capexItems.map((item) =>
-          item.id === 'roof' || item.id === 'windows' ? { ...item, enabled: true } : item
-        ),
-      };
-    });
+      }),
+    }));
     if (tenure !== 'freehold_house') {
       setActiveTab('leasehold');
     } else if (activeTab === 'leasehold') {
@@ -293,24 +507,64 @@ export default function App() {
 
   const handleSelectWindow = (startYear: number, endYear: number, syncGrowth = true) => {
     const cagr = Number(cagrBetweenYears(startYear, endYear).toFixed(2));
-    setInputs((prev) => ({
-      ...prev,
+    updateInputs({
       historicalStartYear: startYear,
       historicalEndYear: endYear,
-      housePriceGrowthPct: syncGrowth ? cagr : prev.housePriceGrowthPct,
-    }));
+      ...(syncGrowth ? { housePriceGrowthPct: cagr } : {}),
+    });
   };
 
   const handleReset = () => {
-    setInputs(DEFAULT_INPUTS);
-    try {
-      localStorage.removeItem(STORAGE_KEY);
-    } catch {
-      // ignore
+    // Reset active property to UK defaults (and keep shared settings aligned if multiple properties exist)
+    setPropState((prev) => {
+      if (prev.properties.length <= 1) {
+        const fresh: SavedProperty = {
+          id: 'prop_a',
+          label: 'Property A',
+          color: PROPERTY_COLORS[0],
+          inputs: cloneInputsDeep(DEFAULT_INPUTS),
+        };
+        return { properties: [fresh], activeId: fresh.id };
+      }
+      return {
+        ...prev,
+        properties: prev.properties.map((p) => {
+          if (p.id !== prev.activeId) return p;
+          const preservedShared: Partial<CalculatorInputs> = {};
+          SHARED_INPUT_KEYS.forEach((k) => {
+            (preservedShared as Record<string, unknown>)[k] = p.inputs[k];
+          });
+          return {
+            ...p,
+            inputs: { ...cloneInputsDeep(DEFAULT_INPUTS), ...preservedShared },
+          };
+        }),
+      };
+    });
+    if (properties.length <= 1) {
+      try {
+        localStorage.removeItem(STORAGE_KEY);
+        localStorage.removeItem(STORAGE_KEY_PROPS);
+      } catch {
+        // ignore
+      }
     }
   };
 
-  const sim = useMemo(() => runMonteCarloSimulation(inputs), [inputs]);
+  const simCacheRef = useRef<WeakMap<CalculatorInputs, SimulationSummary>>(new WeakMap());
+  const allSims = useMemo(
+    () =>
+      properties.map((p) => {
+        const cached = simCacheRef.current.get(p.inputs);
+        if (cached) return cached;
+        const computed = runMonteCarloSimulation(p.inputs);
+        simCacheRef.current.set(p.inputs, computed);
+        return computed;
+      }),
+    [properties]
+  );
+  const activeIdx = Math.max(0, properties.findIndex((p) => p.id === activeProperty.id));
+  const sim = allSims[activeIdx];
   const histStats = useMemo(() => computeHistoricalStats(), []);
   const rollingStats = useMemo(
     () => [5, 10, 15, 20].map((h) => computeRollingStats(h)),
@@ -569,6 +823,7 @@ export default function App() {
       >
         {/* Left Controls Sidebar */}
         <Sidebar
+          key={activeProperty.id}
           inputs={inputs}
           onChange={updateInputs}
           onChangeTenure={handleChangeTenure}
@@ -588,6 +843,127 @@ export default function App() {
 
         {/* Right Analytical Canvas */}
         <main className="main-content">
+          {/* Saved Properties Switcher Bar (Compare A, B, C, D...) */}
+          <section className="property-bar" aria-label="Saved properties comparison switcher">
+            <div className="property-bar-list">
+              <span className="property-bar-label">🏘️ Properties</span>
+              {properties.map((p) => {
+                const isActive = p.id === activeProperty.id;
+                const priceK = Math.round(p.inputs.propertyPrice / 1000);
+                const shortTenure =
+                  p.inputs.tenure === 'freehold_house'
+                    ? 'FH'
+                    : p.inputs.tenure === 'leasehold_flat'
+                    ? `LH ${Math.round(p.inputs.leaseYearsRemaining)}y`
+                    : `LHH ${Math.round(p.inputs.leaseYearsRemaining)}y`;
+                const extraDiffMo = p.inputs.extraBuyingCosts
+                  .filter((e) => e.enabled)
+                  .reduce((s, e) => s + e.monthlyCost, 0);
+                return (
+                  <div
+                    key={p.id}
+                    className={`prop-pill ${isActive ? 'active' : ''}`}
+                    style={isActive ? { borderColor: p.color } : undefined}
+                    onClick={() => handleSelectProperty(p.id)}
+                    onDoubleClick={() => startRenameProperty(p)}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') handleSelectProperty(p.id);
+                    }}
+                  >
+                    <span className="pie-dot" style={{ background: p.color, marginRight: 0 }} />
+                    {editingPropId === p.id ? (
+                      <input
+                        type="text"
+                        className="prop-rename-input"
+                        value={editingPropName}
+                        autoFocus
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={(e) => setEditingPropName(e.target.value)}
+                        onBlur={commitRenameProperty}
+                        onKeyDown={(e) => {
+                          e.stopPropagation();
+                          if (e.key === 'Enter') commitRenameProperty();
+                          if (e.key === 'Escape') setEditingPropId(null);
+                        }}
+                      />
+                    ) : (
+                      <span className="prop-pill-name">{p.label}</span>
+                    )}
+                    <span className="prop-pill-meta tabular">
+                      £{priceK}k · {shortTenure}
+                      {extraDiffMo !== 0 && (
+                        <> · {extraDiffMo > 0 ? `+£${extraDiffMo} buy` : `£${Math.abs(extraDiffMo)} rent`}</>
+                      )}
+                    </span>
+                    <button
+                      type="button"
+                      className="prop-pill-icon"
+                      title={`Rename ${p.label}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        startRenameProperty(p);
+                      }}
+                    >
+                      <Edit3 size={11} />
+                    </button>
+                    <button
+                      type="button"
+                      className="prop-pill-icon"
+                      title={`Clone ${p.label}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleAddProperty(p.id);
+                      }}
+                    >
+                      <Copy size={11} />
+                    </button>
+                    {properties.length > 1 && (
+                      <button
+                        type="button"
+                        className="prop-pill-icon danger"
+                        title={`Delete ${p.label}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleRemoveProperty(p.id);
+                        }}
+                      >
+                        <X size={12} />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+              <button
+                type="button"
+                className="prop-add-btn"
+                onClick={() => handleAddProperty()}
+                title="Add another property to compare (clones current settings as a starting point)"
+              >
+                <Plus size={13} />
+                <span>Add Property</span>
+              </button>
+            </div>
+
+            {properties.length >= 2 && (
+              <button
+                type="button"
+                className={`btn ${activeTab === 'compare' ? 'btn-primary' : ''}`}
+                style={{ padding: '5px 11px', fontSize: 12, whiteSpace: 'nowrap' }}
+                onClick={() => setActiveTab('compare')}
+              >
+                <Scale size={14} />
+                <span>Compare All ({properties.length})</span>
+              </button>
+            )}
+          </section>
+          {properties.length >= 2 && (
+            <div className="property-bar-hint">
+              Editing <strong style={{ color: activeProperty.color }}>{activeProperty.label}</strong> — price, rent, extra Buy+/Rent+ diff, bills, deposit &amp; leasehold are saved separately per property. <strong>Stay duration ({inputs.horizonYears} yrs)</strong>, growth, opportunity cost &amp; inflation apply across <strong>all {properties.length} properties</strong>.
+            </div>
+          )}
+
           {/* Executive Verdict Banner + Scenario Range Cards */}
           <section className="hero-card">
             <div className="hero-top">
@@ -1173,6 +1549,14 @@ export default function App() {
               >
                 <ShieldAlert size={15} />
                 <span>Overlooked &amp; Sensitivity</span>
+              </button>
+              <button
+                type="button"
+                className={`tab-btn ${activeTab === 'compare' ? 'active' : ''}`}
+                onClick={() => setActiveTab('compare')}
+              >
+                <Scale size={15} />
+                <span>Compare{properties.length >= 2 ? ` (${properties.length})` : ''}</span>
               </button>
             </nav>
 
@@ -1791,6 +2175,22 @@ export default function App() {
                   </div>
                 </div>
               </div>
+            )}
+
+            {/* TAB 6: MULTI-PROPERTY COMPARISON */}
+            {activeTab === 'compare' && (
+              <PropertyComparePanel
+                properties={properties}
+                sims={allSims}
+                activeId={activeProperty.id}
+                horizonYears={inputs.horizonYears}
+                showReal={showReal}
+                onSelect={handleSelectProperty}
+                onAdd={() => handleAddProperty()}
+                onClone={(id) => handleAddProperty(id)}
+                onRemove={handleRemoveProperty}
+                onChangeHorizon={(yr) => updateInputs({ horizonYears: yr })}
+              />
             )}
           </section>
 

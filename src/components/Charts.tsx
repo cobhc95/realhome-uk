@@ -794,3 +794,160 @@ export const LeaseExtensionTimingChart: React.FC<{
 
   return <Bar data={data} options={options} />;
 };
+
+/* 9. Multi-Property Comparison: Expected Net Advantage (Buy − Rent) Over Time */
+export interface CompareSeriesItem {
+  id: string;
+  label: string;
+  color: string;
+  sim: SimulationSummary;
+  showReal: boolean;
+}
+
+export const PropertyCompareTrajectoryChart: React.FC<{
+  items: CompareSeriesItem[];
+  horizonYears: number;
+}> = ({ items, horizonYears }) => {
+  const ct = getChartTheme();
+  const labels = Array.from({ length: horizonYears }, (_, i) => `Yr ${i + 1}`);
+
+  const datasets = items.map((item) => ({
+    label: item.label,
+    data: item.sim.baseCase.snapshots.map((s) =>
+      Math.round(deflate(s.buyMinusRent, s.deflator, item.showReal))
+    ),
+    borderColor: item.color,
+    backgroundColor: item.color,
+    borderWidth: 2.5,
+    pointRadius: 2,
+    pointHoverRadius: 5,
+    tension: 0.25,
+    fill: false,
+  }));
+
+  // Zero reference line (break-even vs renting)
+  datasets.push({
+    label: 'Break-even vs Rent (£0)',
+    data: labels.map(() => 0),
+    borderColor: ct.muted,
+    backgroundColor: 'transparent',
+    borderWidth: 1.5,
+    borderDash: [5, 5],
+    pointRadius: 0,
+    pointHoverRadius: 0,
+    tension: 0,
+    fill: false,
+  } as typeof datasets[number]);
+
+  const data: ChartData<'line'> = { labels, datasets };
+
+  const options: ChartOptions<'line'> = {
+    responsive: true,
+    maintainAspectRatio: false,
+    interaction: { mode: 'index', intersect: false },
+    plugins: {
+      legend: {
+        position: 'bottom',
+        labels: {
+          color: ct.muted,
+          font: { family: FONT_FAMILY, size: 11 },
+          boxWidth: 12,
+          padding: 12,
+        },
+      },
+      tooltip: {
+        backgroundColor: ct.tooltipBg,
+        borderColor: ct.tooltipBorder,
+        borderWidth: ct.isDark ? 1 : 0,
+        callbacks: {
+          label: (ctx) =>
+            `${ctx.dataset.label}: ${fmtGBP(Number(ctx.parsed.y), true)}`,
+        },
+      },
+    },
+    scales: {
+      x: { grid: { display: false }, ticks: { color: ct.muted, font: { size: 11 } } },
+      y: {
+        grid: { color: ct.grid },
+        ticks: {
+          color: ct.muted,
+          font: { size: 11 },
+          callback: (v) => fmtCompactGBP(Number(v)),
+        },
+      },
+    },
+  };
+
+  return <Line data={data} options={options} />;
+};
+
+/* 10. Multi-Property Comparison: Worst / Expected / Best Outcomes vs Renting */
+export const PropertyCompareBarChart: React.FC<{
+  items: CompareSeriesItem[];
+}> = ({ items }) => {
+  const ct = getChartTheme();
+  const labels = items.map((i) => i.label);
+
+  const data: ChartData<'bar'> = {
+    labels,
+    datasets: [
+      {
+        label: 'Worst Case (Bottom 10%)',
+        data: items.map((i) =>
+          Math.round(deflate(i.sim.worstCase.final.buyMinusRent, i.sim.worstCase.final.deflator, i.showReal))
+        ),
+        backgroundColor: ct.isDark ? 'rgba(251, 113, 133, 0.85)' : '#be123c',
+        borderRadius: 4,
+      },
+      {
+        label: 'Expected Case (Middle)',
+        data: items.map((i) =>
+          Math.round(deflate(i.sim.baseCase.final.buyMinusRent, i.sim.baseCase.final.deflator, i.showReal))
+        ),
+        backgroundColor: ct.isDark ? 'rgba(45, 212, 191, 0.9)' : '#0f766e',
+        borderRadius: 4,
+      },
+      {
+        label: 'Best Case (Top 10%)',
+        data: items.map((i) =>
+          Math.round(deflate(i.sim.bestCase.final.buyMinusRent, i.sim.bestCase.final.deflator, i.showReal))
+        ),
+        backgroundColor: ct.isDark ? 'rgba(99, 102, 241, 0.88)' : '#4f46e5',
+        borderRadius: 4,
+      },
+    ],
+  };
+
+  const options: ChartOptions<'bar'> = {
+    responsive: true,
+    maintainAspectRatio: false,
+    interaction: { mode: 'index', intersect: false },
+    plugins: {
+      legend: {
+        position: 'bottom',
+        labels: { color: ct.muted, font: { family: FONT_FAMILY, size: 11 }, boxWidth: 12 },
+      },
+      tooltip: {
+        backgroundColor: ct.tooltipBg,
+        borderColor: ct.tooltipBorder,
+        borderWidth: ct.isDark ? 1 : 0,
+        callbacks: {
+          label: (ctx) => `${ctx.dataset.label}: ${fmtGBP(Number(ctx.parsed.y), true)} vs rent`,
+        },
+      },
+    },
+    scales: {
+      x: { grid: { display: false }, ticks: { color: ct.text, font: { size: 11.5, weight: 'bold' } } },
+      y: {
+        grid: { color: ct.grid },
+        ticks: {
+          color: ct.muted,
+          font: { size: 11 },
+          callback: (v) => fmtCompactGBP(Number(v)),
+        },
+      },
+    },
+  };
+
+  return <Bar data={data} options={options} />;
+};
