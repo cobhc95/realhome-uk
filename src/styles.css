@@ -1152,7 +1152,7 @@ input[type='range'] {
 
 .two-col-charts {
   display: grid;
-  grid-template-columns: 1.15fr 0.85fr;
+  grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
   gap: 18px;
 }
 
