@@ -16,7 +16,7 @@ import {
 } from '../engine/leasehold';
 import { BuyerType, UKNation, calculatePurchaseTax } from '../engine/taxes';
 import { customGrowthReturn } from '../engine/simulation';
-import { CalculatorInputs, InvestmentTaxMode, calcAnnualCapex } from '../engine/calculator';
+import { CalculatorInputs, InvestmentTaxMode, calcAnnualCapex, getNominalHouseGrowthPct, getNominalRentGrowthPct, realRatePct } from '../engine/calculator';
 import { fmtGBP, fmtPct } from '../utils/format';
 
 interface SidebarProps {
@@ -201,6 +201,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const activeWindowCagr = cagrBetweenYears(inputs.historicalStartYear, inputs.historicalEndYear);
   const isLeasehold = inputs.tenure !== 'freehold_house';
   const isFlat = inputs.tenure === 'leasehold_flat';
+  const isRealGrowth = inputs.housePriceGrowthMode === 'real';
+  const convertedGrowth = isRealGrowth ? getNominalHouseGrowthPct(inputs) :
+    realRatePct(inputs.housePriceGrowthPct, inputs.generalInflationPct);
+  const canConvert = convertedGrowth >= -20 && convertedGrowth <= 35;
+  const rentRise = getNominalRentGrowthPct(inputs);
+  const realRentRise = realRatePct(rentRise, inputs.generalInflationPct);
+  const realInvestmentReturn = realRatePct(inputs.investmentReturnPct, inputs.generalInflationPct);
 
   const extToday = isLeasehold
     ? estimateLeaseExtensionCost({
@@ -501,7 +508,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   type="button"
                   style={{ fontSize: 10.5, padding: '2px 7px' }}
                   className={inputs.housePriceGrowthMode === 'real' ? 'active' : ''}
-                  onClick={() => onChange({ housePriceGrowthMode: 'real' })}
+                  disabled={!isRealGrowth && !canConvert}
+                  onClick={() => !isRealGrowth && onChange({ housePriceGrowthMode: 'real', housePriceGrowthPct: convertedGrowth })}
                   title="Real = growth ABOVE inflation (engine adds your Inflation % automatically so Today's £ never double-deflates)"
                 >
                   Real (+infl.)
@@ -510,18 +518,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   type="button"
                   style={{ fontSize: 10.5, padding: '2px 7px' }}
                   className={inputs.housePriceGrowthMode !== 'real' ? 'active' : ''}
-                  onClick={() => onChange({ housePriceGrowthMode: 'nominal' })}
+                  disabled={isRealGrowth && !canConvert}
+                  onClick={() => isRealGrowth && onChange({ housePriceGrowthMode: 'nominal', housePriceGrowthPct: convertedGrowth })}
                   title="Nominal = raw £/yr growth (matches headline UK history numbers)"
                 >
                   Nominal
                 </button>
               </div>
               <span className="tabular" style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>
-                {inputs.housePriceGrowthMode === 'real'
-                  ? `= ${fmtPct(((1 + inputs.housePriceGrowthPct / 100) * (1 + inputs.generalInflationPct / 100) - 1) * 100, 2)} nom`
-                  : `= ${fmtPct(((1 + inputs.housePriceGrowthPct / 100) / (1 + inputs.generalInflationPct / 100) - 1) * 100, 2)} real`}
+                = {fmtPct(convertedGrowth, 2)} {isRealGrowth ? 'nominal' : 'real'}
               </span>
             </div>
+            {!canConvert && <p className="field-hint">The equivalent rate is outside the −20% to 35% input range.</p>}
 
             <HybridField
               label={inputs.housePriceGrowthMode === 'real' ? 'Expected Real Growth / yr' : 'Expected Nominal Growth / yr'}
@@ -551,7 +559,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 style={{ fontSize: 11.5, padding: '4px 8px' }}
                 onClick={() => onChange({ housePriceGrowthPct: 0 })}
               >
-                Flat 0%
+                0% {isRealGrowth ? 'real' : 'nominal'}
               </button>
               <button
                 type="button"
@@ -559,7 +567,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 style={{ fontSize: 11.5, padding: '4px 8px' }}
                 onClick={() => onChange({ housePriceGrowthPct: -2 })}
               >
-                Crash -2%
+                −2% {isRealGrowth ? 'real' : 'nominal'}
               </button>
             </div>
 
@@ -614,11 +622,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </button>
             </div>
             <p className="field-hint">
-              Return your deposit &amp; monthly difference would earn elsewhere.
+              Enter the total annual return. After inflation this is {fmtPct(realInvestmentReturn, 2)} a year{inputs.opportunityMode === 'savings' ? '' : ' before any CGT'}.
             </p>
             <div className="deck-grid-2">
               <NumField
-                label="Return %"
+                label="Nominal return %"
                 value={inputs.investmentReturnPct}
                 onChange={(v) => onChange({ investmentReturnPct: Math.max(-10, Math.min(30, v)) })}
                 suffix="%"
@@ -678,21 +686,37 @@ export const Sidebar: React.FC<SidebarProps> = ({
               decimals={0}
             />
             <div className="deck-grid-2">
-              <NumField
-                label="Rent Rise %"
-                value={inputs.rentGrowthPct}
-                onChange={(v) => onChange({ rentGrowthPct: v })}
-                suffix="%"
-                decimals={1}
-              />
+              {inputs.rentTracksInflation ? (
+                <div className="field">
+                  <span className="field-label">Rent rise</span>
+                  <strong className="tabular">{fmtPct(rentRise, 2)}</strong>
+                </div>
+              ) : (
+                <NumField
+                  label="Total rent rise %"
+                  value={inputs.rentGrowthPct}
+                  onChange={(v) => onChange({ rentGrowthPct: v })}
+                  suffix="%"
+                  decimals={2}
+                />
+              )}
               <NumField
                 label="Inflation %"
                 value={inputs.generalInflationPct}
                 onChange={(v) => onChange({ generalInflationPct: v })}
                 suffix="%"
-                decimals={1}
+                decimals={2}
               />
             </div>
+            <label className="toggle-label">
+              <input type="checkbox" checked={inputs.rentTracksInflation}
+                onChange={e => onChange({ rentTracksInflation: e.target.checked })} />
+              Match rent increases to inflation
+            </label>
+            <p className="field-hint">
+              {fmtPct(rentRise, 2)} nominal rent growth = {fmtPct(realRentRise, 2)} real per year.
+              Inflation is already included in the rent rise.
+            </p>
             <p className="field-hint">
               ONS Nov 2026 · UK £1,415/mo · London £2,351/mo
             </p>
@@ -1194,7 +1218,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     {(inputs.enableLeasehold) && (
                       <div className="grid-2">
                         <NumField label="Annual Charge" value={inputs.leaseholdAnnual} onChange={(v) => onChange({ leaseholdAnnual: Math.max(0, v) })} prefix="£" decimals={0} />
-                        <NumField label="Annual Rise %" value={inputs.leaseholdGrowthPct} onChange={(v) => onChange({ leaseholdGrowthPct: v })} suffix="%" decimals={1} />
+                        <NumField label="Total nominal rise %" value={inputs.leaseholdGrowthPct} onChange={(v) => onChange({ leaseholdGrowthPct: v })} suffix="%" decimals={1} />
                       </div>
                     )}
                   </div>
@@ -1291,7 +1315,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       </label>
                       <div className="grid-2">
                         <NumField label="Service Charge / yr" value={inputs.leaseholdAnnual} onChange={(v) => onChange({ leaseholdAnnual: Math.max(0, v), enableLeasehold: true })} prefix="£" decimals={0} />
-                        <NumField label="Service Charge Rise %" value={inputs.leaseholdGrowthPct} onChange={(v) => onChange({ leaseholdGrowthPct: v })} suffix="%" decimals={1} />
+                        <NumField label="Service charge rise (nominal %)" value={inputs.leaseholdGrowthPct} onChange={(v) => onChange({ leaseholdGrowthPct: v })} suffix="%" decimals={1} />
                       </div>
 
                       <div className="grid-2">
@@ -1300,7 +1324,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           <select className="select-input compact" value={inputs.groundRentMode} onChange={(e) => onChange({ groundRentMode: e.target.value as GroundRentMode })}>
                             <option value="peppercorn">Peppercorn (£0)</option>
                             <option value="fixed">Fixed £/yr</option>
-                            <option value="inflation">RPI / Inflation</option>
+                            <option value="inflation">General inflation</option>
                             <option value="doubling">Doubling clause</option>
                           </select>
                         </div>

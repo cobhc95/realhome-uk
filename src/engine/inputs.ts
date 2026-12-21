@@ -28,6 +28,7 @@ export const DEFAULT_INPUTS: CalculatorInputs = {
 
   monthlyRent: 1300, // £1,300/mo default equivalent rent
   rentGrowthPct: 3.0,
+  rentTracksInflation: false,
   generalInflationPct: 2.5,
   opportunityMode: 'stocks',
   investmentReturnPct: 8.5,

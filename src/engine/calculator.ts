@@ -43,7 +43,8 @@ export interface CalculatorInputs {
 
   // Rental & Opportunity Cost
   monthlyRent: number;
-  rentGrowthPct: number;
+  rentGrowthPct: number; // total nominal annual increase when the inflation link is off
+  rentTracksInflation: boolean;
   generalInflationPct: number;
   opportunityMode: OpportunityPresetMode;
   investmentReturnPct: number;
@@ -166,6 +167,11 @@ interface AccumulatedFlows {
 }
 
 export interface CostBreakdown {
+  // Direct cash method, independent of the interest / principal presentation below.
+  buyerCashPaid: number; // upfront plus monthly housing outlays, before sale
+  exitEquity: number; // market value less exit costs and debt
+  debtDrawn: number; // loan and financed fees, valued on their draw dates
+  exitDebt: number;
   mortgageInflationBenefit: number;
   upfrontTax: number;
   upfrontLegalSurveyMove: number;
@@ -212,17 +218,18 @@ export interface RunResult {
   effectiveMonthlyCostRentingReal: number;
 }
 
-/**
- * Returns the effective NOMINAL annual house price growth % used by the projection engine.
- * - If housePriceGrowthMode === 'real', compounds real growth with generalInflationPct:
- *   e.g. 2.35% real + 2.5% inflation = 4.91%/yr nominal (never double-deflated in Today's £ mode!).
- * - Otherwise treats housePriceGrowthPct directly as nominal %/yr.
- */
+// Growth rates are annual effective percentages. A nominal rate already includes inflation.
+export function realRatePct(nominalPct: number, inflationPct: number): number {
+  return (nominalPct - inflationPct) / (1 + inflationPct / 100);
+}
+
 export function getNominalHouseGrowthPct(inputs: CalculatorInputs): number {
-  if (inputs.housePriceGrowthMode === 'real') {
-    return ((1 + inputs.housePriceGrowthPct / 100) * (1 + inputs.generalInflationPct / 100) - 1) * 100;
-  }
-  return inputs.housePriceGrowthPct;
+  const { housePriceGrowthPct: rate, generalInflationPct: inflation } = inputs;
+  return inputs.housePriceGrowthMode === 'real' ? rate * (1 + inflation / 100) + inflation : rate;
+}
+
+export function getNominalRentGrowthPct(inputs: CalculatorInputs): number {
+  return inputs.rentTracksInflation ? inputs.generalInflationPct : inputs.rentGrowthPct;
 }
 
 export function monthlyExtras(inputs: CalculatorInputs) {
@@ -294,6 +301,9 @@ export function runProjection(
 ): RunResult {
   const H = Math.max(1, Math.min(40, Math.round(inputs.horizonYears)));
   const totalMonths = H * 12;
+  const inflation = 1 + inputs.generalInflationPct / 100;
+  const rentFactor = 1 + getNominalRentGrowthPct(inputs) / 100;
+  let openingDiscount = 1;
   const mortgageMonths = Math.max(12, Math.round(inputs.mortgageTermYears * 12));
   const fixedMonths = Math.round(inputs.fixedPeriodYears * 12);
 
@@ -342,6 +352,7 @@ export function runProjection(
   let groundRentActive = isLeasehold && inputs.groundRentMode !== 'peppercorn';
 
   const newLedger = () => ({
+    buyerCashPaid: upfrontCashBuyer, debtDrawn: rawLoan + feeAddedToLoan,
     interest: 0, principal: 0, maintenance: 0, mortgageFees: initialProductFee,
     insurance: 0, service: 0, groundRent: 0, extension: 0, capex: 0, buyingExtras: 0,
     futureMoves: 0, rent: 0, renterMoving: inputs.renterMovingCost,
@@ -374,8 +385,8 @@ export function runProjection(
     const monthlyInvRate = Math.pow(1 + Math.max(-0.9, annualInvPctThisYear / 100), 1 / 12) - 1;
     const annualHpiPct = Math.max(-99, baseAnnualHpiPct + growthAdjPct);
     const monthlyHpiFactor = Math.pow(1 + annualHpiPct / 100, 1 / 12);
-    const inflFactor = Math.pow(1 + inputs.generalInflationPct / 100, yr - 1);
-    const rentThisMonth = inputs.monthlyRent * Math.pow(1 + inputs.rentGrowthPct / 100, yr - 1);
+    const inflFactor = inflation ** (yr - 1);
+    const rentThisMonth = inputs.monthlyRent * rentFactor ** (yr - 1);
     const leaseholdThisMonth =
       inputs.enableLeasehold
         ? (inputs.leaseholdAnnual * Math.pow(1 + inputs.leaseholdGrowthPct / 100, yr - 1)) / 12
@@ -406,6 +417,7 @@ export function runProjection(
       const m = (yr - 1) * 12 + mInYr;
       const remainingMortgageMonths = mortgageMonths - (m - 1);
 
+      const discount = inflation ** (-m / 12);
       const openingValue = houseValue;
       // Grow underlying virtual freehold value monthly, and tick down lease length
       virtualFreeholdValue *= monthlyHpiFactor;
@@ -446,7 +458,7 @@ export function runProjection(
             inflationPct: inputs.generalInflationPct,
             doublingIntervalYears: inputs.groundRentDoublingYears,
             elapsedYears: m / 12,
-            professionalFees: inputs.leaseExtensionProfFees * inflFactor,
+            professionalFees: inputs.leaseExtensionProfFees / discount,
             isHouse: inputs.tenure === 'leasehold_house',
           });
           leaseExtensionCostThisMonth = ext.totalExtensionCost;
@@ -519,7 +531,7 @@ export function runProjection(
       let moveCostRenterThisMonth = 0;
       if (mInYr === 12 && moveYears.has(yr)) {
         isMoveYear = true;
-        const moveInflation = inflFactor * (1 + inputs.generalInflationPct / 100);
+        const moveInflation = inflation ** yr;
         const sellTaxAndLegal =
           houseValue * (inputs.estateAgentPct / 100) +
           (inputs.sellingConveyancing + inputs.epcCost + inputs.removalsSellCost) * moveInflation;
@@ -559,7 +571,6 @@ export function runProjection(
       renterPortfolio += renterDeposit;
       buyerSidePortfolio += buyerDeposit;
 
-      const discount = (1 + inputs.generalInflationPct / 100) ** (-m / 12);
       realBuyerAnnualOutflow += buyerOutflow * discount;
       realRenterAnnualOutflow += renterOutflow * discount;
       for (const v of [nominal, real]) {
@@ -567,7 +578,16 @@ export function runProjection(
         v.interest += interestThisMonth * scale;
         v.principal += principalThisMonth * scale;
         v.maintenance += maintThisMonth * scale;
-        v.mortgageFees += renewalFee * scale;
+        v.buyerCashPaid += buyerOutflow * scale;
+        // Financed fees enter the opening balance before interest accrues.
+        // Cash fees are part of the month-end spending and investment comparison.
+        if (inputs.addProductFeeToLoan && renewalFee) {
+          const drawn = renewalFee * (v === nominal ? 1 : openingDiscount);
+          v.mortgageFees += drawn;
+          v.debtDrawn += drawn;
+        } else {
+          v.mortgageFees += mortgageFeeThisMonth * scale;
+        }
         v.insurance += insuranceThisMonth * scale;
         v.service += leaseholdThisMonth * scale;
         v.groundRent += groundRentThisMonth * scale;
@@ -580,10 +600,10 @@ export function runProjection(
         v.renterContributions += renterDeposit * scale;
         v.buyerContributions += buyerDeposit * scale;
       }
-
+      openingDiscount = discount;
     }
 
-    const inflFactorEnd = Math.pow(1 + inputs.generalInflationPct / 100, yr);
+    const inflFactorEnd = inflation ** yr;
     const exitSellingCosts = inputs.includeSellingCosts
       ? houseValue * (inputs.estateAgentPct / 100) +
         (inputs.sellingConveyancing + inputs.epcCost + inputs.removalsSellCost) * inflFactorEnd
@@ -596,8 +616,7 @@ export function runProjection(
     const renterNetWealth = renterAfterTax.net;
 
     const cash = flows(nominal);
-    const netCashCostOwning = cash.cumulativeMoveAndTaxCosts + cash.cumulativeOverlookedFees +
-      nominal.interest + nominal.maintenance + exitSellingCosts - (houseValue - inputs.propertyPrice);
+    const netCashCostOwning = nominal.buyerCashPaid - (houseValue - exitSellingCosts - mortgageBalance);
     const netCashCostRenting = nominal.rent + nominal.renterMoving;
 
     snapshots.push({
@@ -661,7 +680,11 @@ export function runProjection(
       (v.renterContributions - v.buyerContributions);
     const shadow = applyInvestmentCgt(Math.abs(depositUpfrontShadow), Math.abs(upfrontDiff), taxMode);
     const upfrontGain = Math.sign(upfrontDiff) * shadow.net / deflator - upfrontDiff;
-    const financedFees = inputs.addProductFeeToLoan ? v.mortgageFees : 0;
+    const exitDebt = mortgageBalance / deflator;
+    const exitEquity = final.houseValue / deflator - exitSellingCosts - exitDebt;
+    // The balancing term belongs only in the itemised breakdown. It is never
+    // deposited into a portfolio or subtracted from the cash-based result.
+    const debtAdjustment = v.debtDrawn - v.principal - exitDebt;
     return {
       upfrontTax: initialTax.total, upfrontLegalSurveyMove,
       mortgageInterest: v.interest, maintenance: v.maintenance, mortgageFees: v.mortgageFees,
@@ -671,7 +694,8 @@ export function runProjection(
       capexReserve: v.capex, buyingExtras: v.buyingExtras,
       futureMovesAndErc: v.futureMoves, exitSellingCosts, totalCashOutflowExclPrincipal,
       principalRepaid: v.principal,
-      mortgageInflationBenefit: v === real ? rawLoan + financedFees - v.principal - mortgageBalance / deflator : 0,
+      buyerCashPaid: v.buyerCashPaid, exitEquity, debtDrawn: v.debtDrawn, exitDebt,
+      mortgageInflationBenefit: v === real && inflation !== 1 ? debtAdjustment : 0,
       houseAppreciation: final.houseValue / deflator - inputs.propertyPrice,
       opportunityCostDepositAndUpfront: upfrontGain,
       opportunityCostMonthlyDiff: totalOpportunityCost - upfrontGain,
@@ -682,8 +706,10 @@ export function runProjection(
   };
   const breakdown = summarize(nominal, 1);
   const realBreakdown = summarize(real, final.deflator);
-  const owning = (b: CostBreakdown) => (b.totalCashOutflowExclPrincipal - b.houseAppreciation -
-    b.mortgageInflationBenefit + b.totalOpportunityCost) / totalMonths;
+  // Cash payments include principal. Subtract equity once, then account for
+  // the difference in investment gains. No additional inflation credit here.
+  const owning = (b: CostBreakdown) =>
+    (b.buyerCashPaid - b.exitEquity + b.totalOpportunityCost) / totalMonths;
   const effectiveMonthlyCostOwning = owning(breakdown);
   const effectiveMonthlyCostOwningReal = owning(realBreakdown);
   const effectiveMonthlyCostRenting = (nominal.rent + nominal.renterMoving) / totalMonths;

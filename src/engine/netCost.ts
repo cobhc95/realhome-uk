@@ -26,12 +26,12 @@ export function netCostLines(b: CostBreakdown) {
       note: 'When rent costs less, the renter invests the difference. When owning costs less, the buyer does. This is the difference in gains.',
     },
     {
-      label: 'Change in home value', amount: -b.houseAppreciation,
+      label: 'Change in home value', amount: -b.houseAppreciation, visible: true,
       note: 'A rise in value lowers the cost of owning. A fall increases it.',
     },
     {
-      label: 'Inflation effect on mortgage debt', amount: -b.mortgageInflationBenefit,
-      note: 'Inflation lowers the real cost of repaying debt. Deflation raises it.',
+      label: 'Mortgage principal adjustment', amount: -b.mortgageInflationBenefit, debt: true, visible: b.debtDrawn > 0,
+      note: 'Principal repaid plus the balance at exit, less the amount borrowed.',
     },
   ];
 }
@@ -40,6 +40,6 @@ export function compareNetCosts(base: CostBreakdown, other?: CostBreakdown) {
   const comparison = other && netCostLines(other);
   return netCostLines(base).map((line, i) => {
     const alternative = comparison?.[i].amount ?? 0;
-    return { ...line, alternative, difference: alternative - line.amount };
-  }).filter(line => Math.abs(line.amount) >= 0.005 || Math.abs(line.alternative) >= 0.005);
+    return { ...line, visible: line.visible || comparison?.[i].visible, alternative, difference: alternative - line.amount };
+  }).filter(line => line.visible || Math.abs(line.amount) >= 0.005 || Math.abs(line.alternative) >= 0.005);
 }

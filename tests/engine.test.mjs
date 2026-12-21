@@ -2,7 +2,7 @@ import test from 'node:test';
 import { compareNetCosts } from '../src/engine/netCost.ts';
 import assert from 'node:assert/strict';
 import { DEFAULT_INPUTS as defaults, normalizeInputs } from '../src/engine/inputs.ts';
-import { calcAnnualCapex, calcMonthlyPayment, getMoveYears, getNominalHouseGrowthPct, runProjection } from '../src/engine/calculator.ts';
+import { calcAnnualCapex, calcMonthlyPayment, getMoveYears, getNominalHouseGrowthPct, getNominalRentGrowthPct, realRatePct, runProjection } from '../src/engine/calculator.ts';
 import { buildHistogram, customGrowthReturn, runMonteCarloSimulation, computeSensitivityMatrix } from '../src/engine/simulation.ts';
 import { calculatePurchaseTax } from '../src/engine/taxes.ts';
 import { estimateLeaseExtensionCost, getLeaseRelativity } from '../src/engine/leasehold.ts';
@@ -210,6 +210,14 @@ test('cash flows, cost components, debt and exit wealth reconcile across 120 sce
     near(r.upfrontCashBuyer + r.snapshots.reduce((s, y) => s + y.buyerAnnualCashOutflow, 0) +
       f.exitSellingCosts + f.mortgageBalance - f.houseValue, f.netCashCostOwning);
     near(r.breakdown.opportunityCostDepositAndUpfront + r.breakdown.opportunityCostMonthlyDiff, r.breakdown.totalOpportunityCost);
+    near(r.realBreakdown.buyerCashPaid, r.upfrontCashBuyer + r.snapshots.reduce((s, y) => s + y.realBuyerAnnualOutflow, 0));
+    near(r.realBreakdown.exitEquity, (f.houseValue - f.exitSellingCosts - f.mortgageBalance) / f.deflator);
+    for (const b of [r.breakdown, r.realBreakdown]) {
+      near(b.buyerCashPaid - b.exitEquity, b.totalCashOutflowExclPrincipal - b.houseAppreciation - b.mortgageInflationBenefit);
+      near(b.debtDrawn - b.principalRepaid - b.exitDebt, b.mortgageInflationBenefit);
+      near(compareNetCosts(b).reduce((total, row) => total + row.amount, 0),
+        b.buyerCashPaid - b.exitEquity + b.totalOpportunityCost, .005);
+    }
     assert.ok(r.snapshots.every(s => s.mortgageBalance >= 0));
   }
 });
@@ -282,4 +290,96 @@ test('net lines reconcile with both headline modes including credits, losses and
         monthly * defaults.horizonYears * 12);
     }
   }
+});
+
+test('flat real home value reconciles to payments less equity, regardless of rent link', () => {
+  const inputs = {
+    ...defaults, horizonYears: 30, housePriceGrowthMode: 'real', housePriceGrowthPct: 0,
+    capexItems: defaults.capexItems.map(item => ({ ...item, enabled: true })),
+    extraBuyingCosts: [extra(50), extra(50)],
+  };
+  const r = runProjection(inputs, []);
+  const b = r.realBreakdown;
+  near(b.buyerCashPaid, 476736.24, .005);
+  near(b.exitEquity, 250000);
+  near(b.totalOpportunityCost, 162915.34, .005);
+  near(b.principalRepaid, 145786.25, .005);
+  near(b.mortgageInflationBenefit, 79213.75, .005);
+  near((b.mortgageInterest - b.mortgageInflationBenefit) / 360, 194.68, .005);
+  near(r.effectiveMonthlyCostOwningReal, 1082.37, .005);
+  near(r.effectiveMonthlyCostRentingReal, 1378.73, .005);
+  near(compareNetCosts(r.breakdown).find(row => row.debt).amount, 0);
+  const linked = runProjection({ ...inputs, rentTracksInflation: true }, []);
+  near(linked.realBreakdown.buyerCashPaid, b.buyerCashPaid);
+  near(linked.realBreakdown.mortgageInflationBenefit, b.mortgageInflationBenefit);
+  near(linked.effectiveMonthlyCostOwningReal, 1166.27, .005);
+  near(linked.effectiveMonthlyCostRentingReal, 1283.73, .005);
+});
+
+test('rent changes on anniversaries at the selected total annual rate, with inflation applied once', () => {
+  assert.equal(normalizeInputs({ rentGrowthPct: 3 }).rentTracksInflation, false);
+  near(realRatePct(3, 2.5), 100 * (1.03 / 1.025 - 1));
+  for (const inflation of [-2, 0, 2.5, 6]) {
+    const v = { ...blank, generalInflationPct: inflation, horizonYears: 3, rentGrowthPct: 3 };
+    const linked = { ...v, rentTracksInflation: true };
+    near(getNominalRentGrowthPct(v), 3);
+    near(getNominalRentGrowthPct(linked), inflation);
+    assert.deepEqual(runProjection(linked, []), runProjection({ ...v, rentGrowthPct: inflation }, []));
+    const r = runProjection(v, []);
+    near(r.effectiveMonthlyCostRenting, 1000 * (1 + 1.03 + 1.03 ** 2) / 3);
+    const sum = Array.from({ length: 36 }, (_, m) =>
+      1000 * 1.03 ** Math.floor(m / 12) / (1 + inflation / 100) ** ((m + 1) / 12));
+    near(r.effectiveMonthlyCostRentingReal, sum.reduce((s, x) => s + x, 0) / 36);
+  }
+});
+
+test('early exit values unpaid debt once, including for deflation and zero inflation', () => {
+  for (const inflation of [-2, 0, 5]) {
+    const r = project({ generalInflationPct: inflation });
+    const b = r.realBreakdown;
+    const factor = 1 + inflation / 100;
+    const paid = Array.from({ length: 12 }, (_, m) => 1000 / factor ** ((m + 1) / 12));
+    near(b.principalRepaid, paid.reduce((sum, x) => sum + x, 0));
+    near(b.exitDebt, 108000 / factor);
+    near(b.mortgageInflationBenefit, 120000 - b.principalRepaid - 108000 / factor);
+    assert.equal(Math.sign(b.mortgageInflationBenefit), Math.sign(inflation));
+    const cash = project({ generalInflationPct: inflation, depositPct: 100 }).realBreakdown;
+    assert.equal(cash.mortgageInflationBenefit, 0);
+    assert.ok(!compareNetCosts(cash).some(row => row.debt));
+  }
+});
+
+test('a loan and portfolio earning exactly inflation have zero real interest and gains', () => {
+  const rate = 1200 * (1.05 ** (1 / 12) - 1);
+  for (const horizonYears of [1, 7, 10, 15]) {
+    const r = project({ generalInflationPct: 5, initialRatePct: rate, followOnRatePct: rate,
+      investmentReturnPct: 5, depositPct: 10, horizonYears, housePriceGrowthMode: 'real' });
+    near(r.realBreakdown.mortgageInterest, r.realBreakdown.mortgageInflationBenefit);
+    near(r.realBreakdown.totalOpportunityCost, 0);
+    near(r.effectiveMonthlyCostOwningReal, 0);
+  }
+});
+
+test('fees use the draw date for financed renewals and completion date for extensions', () => {
+  const r = project({ fixedPeriodYears: 1, horizonYears: 2, enableMortgageFees: true,
+    mortgageProductFee: 1000, addProductFeeToLoan: true, generalInflationPct: 5 });
+  near(r.breakdown.debtDrawn, 120000 + 1000 + 1050);
+  near(r.realBreakdown.debtDrawn, 122000);
+  near(r.realBreakdown.mortgageFees, 2000);
+  const lease = project({ tenure: 'leasehold_house', leaseExtensionStrategy: 'year_1',
+    leaseExtensionProfFees: 3000, generalInflationPct: 5 });
+  near(lease.breakdown.leaseExtensionCosts, 3000 * Math.sqrt(1.05));
+  near(lease.realBreakdown.leaseExtensionCosts, 3000);
+});
+
+test('changing growth units and display preserves projected wealth and simulated outcomes', () => {
+  const v = { ...defaults, monteCarloRuns: 200, showRealTerms: false };
+  const nominal = getNominalHouseGrowthPct(v);
+  near(realRatePct(nominal, v.generalInflationPct), v.housePriceGrowthPct);
+  const converted = { ...v, showRealTerms: true, housePriceGrowthMode: 'nominal', housePriceGrowthPct: nominal };
+  assert.deepEqual(runProjection(v, []), runProjection(converted, []));
+  const before = runMonteCarloSimulation(v);
+  const after = runMonteCarloSimulation(converted);
+  assert.deepEqual(before.worstCase.final, after.worstCase.final);
+  assert.deepEqual(before.stressTests, after.stressTests);
 });

@@ -28,7 +28,7 @@ import {
   computeRollingStats,
 } from './data/ukData';
 import { DEFAULT_INPUTS, normalizeInputs } from './engine/inputs';
-import { CalculatorInputs, getNominalHouseGrowthPct, monthlyExtras } from './engine/calculator';
+import { CalculatorInputs, getNominalHouseGrowthPct, monthlyExtras, realRatePct } from './engine/calculator';
 import {
   TenureType,
   assessLeaseholdRisks,
@@ -83,6 +83,7 @@ const SHARED_INPUT_KEYS: (keyof CalculatorInputs)[] = [
   'customFlatReturnPct',
   'monteCarloRuns',
   'rentGrowthPct',
+  'rentTracksInflation',
   'generalInflationPct',
   'opportunityMode',
   'investmentReturnPct',
@@ -207,15 +208,19 @@ export default function App() {
     if (activeTab === 'leasehold' && inputs.tenure === 'freehold_house') setActiveTab('wealth');
   }, [activeTab, inputs.tenure]);
   const headerRef = useRef<HTMLElement | null>(null);
+  const propertyBarRef = useRef<HTMLElement | null>(null);
   useEffect(() => {
     const el = headerRef.current;
-    if (!el) return;
+    const bar = propertyBarRef.current;
+    if (!el || !bar) return;
     const syncHeight = () => {
+      document.documentElement.style.setProperty('--property-bar-h', `${Math.ceil(bar.getBoundingClientRect().height)}px`);
       document.documentElement.style.setProperty('--header-h', `${Math.ceil(el.getBoundingClientRect().height)}px`);
     };
     syncHeight();
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(syncHeight) : null;
     ro?.observe(el);
+    ro?.observe(bar);
     window.addEventListener('resize', syncHeight);
     return () => {
       ro?.disconnect();
@@ -596,11 +601,11 @@ export default function App() {
   const isFlat = inputs.tenure === 'leasehold_flat';
   const effectiveNominalGrowthPct =
     getNominalHouseGrowthPct(inputs) + (isFlat ? inputs.flatGrowthAdjustmentPct : 0);
-  const effectiveRealGrowthPct = (effectiveNominalGrowthPct - inputs.generalInflationPct) / (1 + inputs.generalInflationPct / 100);
+  const effectiveRealGrowthPct = realRatePct(effectiveNominalGrowthPct, inputs.generalInflationPct);
   const effectiveGrowthLabel =
-    inputs.housePriceGrowthMode === 'real'
+    showReal
       ? `${fmtPct(effectiveRealGrowthPct, 2)}/yr real (${fmtPct(effectiveNominalGrowthPct, 2)} nom)`
-      : `${fmtPct(effectiveNominalGrowthPct, 2)}/yr nom`;
+      : `${fmtPct(effectiveNominalGrowthPct, 2)}/yr nominal (${fmtPct(effectiveRealGrowthPct, 2)} real)`;
 
   const virtualFreeholdToday = isLeasehold
     ? getImpliedVirtualFreehold(inputs.propertyPrice, inputs.leaseYearsRemaining)
@@ -760,7 +765,7 @@ export default function App() {
         <main className="main-content">
           {saveFailed && <div role="alert" className="info-banner">Browser storage unavailable. Changes may be lost when you close this page.</div>}
           {/* Saved Properties Switcher Bar (Compare A, B, C, D...) */}
-          <section className="property-bar" aria-label="Saved properties comparison switcher">
+          <section ref={propertyBarRef} className="property-bar" aria-label="Saved properties comparison switcher">
             <div className="property-bar-list">
               <span className="property-bar-label">🏘️ Properties</span>
               {properties.map((p) => {
@@ -1006,7 +1011,7 @@ export default function App() {
 
               <div className="scenario-card base">
                 <div className="scenario-tag">
-                  <span>🎯 Base case ({fmtPct(effectiveNominalGrowthPct, 2)} nominal)</span>
+                  <span>🎯 Base case ({fmtPct(showReal ? effectiveRealGrowthPct : effectiveNominalGrowthPct, 2)} {showReal ? 'real' : 'nominal'})</span>
                   <span className="mini-pill">Baseline</span>
                 </div>
                 <div className="scenario-sub">Buyer net wealth (Yr {inputs.horizonYears})</div>
@@ -1102,7 +1107,7 @@ export default function App() {
           <section className="kpi-grid">
             <div className="kpi-card">
               <div className="kpi-label">
-                💳 Year 1 monthly average {' '}
+                💳 Year 1 monthly cash {' '}
                 <span className="mini-pill tabular" style={{ fontSize: 10, padding: '1px 6px' }}>
                   {billsShortTag}
                 </span>
@@ -1629,9 +1634,9 @@ export default function App() {
                             <td>Home value change (gain reduces cost)</td>
                             <td>{fmtGBP(-b.houseAppreciation, true)}</td>
                           </tr>
-                          {showReal && (
+                          {b.debtDrawn > 0 && (
                             <tr>
-                              <td>Inflation effect on mortgage debt</td>
+                              <td>Mortgage principal adjustment {showReal ? '(purchasing power)' : '(none in nominal £)'}</td>
                               <td>{fmtGBP(-b.mortgageInflationBenefit, true)}</td>
                             </tr>
                           )}
@@ -1799,7 +1804,7 @@ export default function App() {
                             {delta >= 0 ? `Buy +${fmtCompactGBP(delta)}` : `Rent +${fmtCompactGBP(Math.abs(delta))}`}
                           </div>
                           <div className="tabular" style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 4 }}>
-                            Home CAGR: {fmtPct(st.houseCagrPct, 1, true)}/yr
+                            {showReal ? 'Real' : 'Nominal'} home CAGR {fmtPct(showReal ? realRatePct(st.houseCagrPct, inputs.generalInflationPct) : st.houseCagrPct, 1, true)}/yr
                             {st.everNegativeEquity && (
                               <span className="danger-text"> · Neg Equity</span>
                             )}
@@ -2101,7 +2106,7 @@ export default function App() {
                 <div className="sub-panel">
                   <h3 className="chart-title">Sensitivity Matrix: House Price Growth vs Investment Return</h3>
                   <p className="chart-sub" style={{ marginBottom: 10 }}>
-                    Cells show <strong>Buy − Rent</strong> after {inputs.horizonYears} years ({termsLabel}). Teal = Buying wins · Amber = Renting + Investing wins.
+                    Both growth and investment rates are nominal. Cells show <strong>Buy − Rent</strong> after {inputs.horizonYears} years ({termsLabel}). Teal = Buying wins · Amber = Renting + Investing wins.
                   </p>
                   <div style={{ overflowX: 'auto' }}>
                     <table className="heatmap">

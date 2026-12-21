@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Calculator } from 'lucide-react';
-import { runProjection, type RunResult } from '../engine/calculator';
+import { getNominalRentGrowthPct, realRatePct, runProjection, type RunResult } from '../engine/calculator';
 import { compareNetCosts } from '../engine/netCost';
 import { fmtGBP, fmtPct } from '../utils/format';
 import type { SavedProperty } from './PropertyComparePanel';
@@ -46,9 +46,14 @@ export function NetCostBreakdown({ activeIndex, grossTotal, properties, results 
   const adjustments = [
     { label: 'investment credit', value: Math.min(0, b.totalOpportunityCost) },
     { label: b.houseAppreciation >= 0 ? 'home appreciation' : 'home depreciation', value: -b.houseAppreciation },
-    { label: 'inflation on the loan', value: -b.mortgageInflationBenefit },
+    { label: 'mortgage principal adjustment', value: -b.mortgageInflationBenefit },
   ].filter(item => Math.abs(item.value) >= 0.005);
   const terms = real ? 'today’s pounds' : 'nominal pounds';
+  const rentRise = getNominalRentGrowthPct(inputs);
+  const realRentRise = realRatePct(rentRise, inputs.generalInflationPct);
+  const costBeforeInvesting = b.buyerCashPaid - b.exitEquity;
+  const rentalCost = b.totalRentPaid + b.totalRenterMoving;
+  const borrowingCost = b.mortgageInterest - b.mortgageInflationBenefit;
 
   return (
     <section id="net-cost" className="pie-summary-card net-cost" aria-labelledby="net-title" tabIndex={-1}>
@@ -104,6 +109,44 @@ export function NetCostBreakdown({ activeIndex, grossTotal, properties, results 
         </p>
       )}
 
+      {!other && (
+        <details className="cash-check">
+          <summary>Check the maths from cash payments and equity</summary>
+          <div className="cash-check-body">
+            <div>
+              <h4>Buying in {terms}</h4>
+              <dl className="tabular">
+                <dt>Upfront and monthly payments, including principal</dt>
+                <dd>{money(b.buyerCashPaid)}</dd>
+                <dt>Less final equity after debt and any sale costs</dt>
+                <dd>{money(-b.exitEquity, true)}</dd>
+                <dt>Cost before investment returns</dt>
+                <dd>{money(costBeforeInvesting)} · {money(costBeforeInvesting / months)}/mo</dd>
+                <dt>Difference in after-tax investment gains</dt>
+                <dd>{money(b.totalOpportunityCost, true)}</dd>
+                <dt>Net cost over {months} months</dt>
+                <dd>{money(amount * months)} · {money(amount)}/mo</dd>
+              </dl>
+            </div>
+            <div>
+              {b.debtDrawn > 0 && <>
+                <h4>How the loan is counted</h4>
+                <p>{money(b.principalRepaid)} principal repaid + {money(b.exitDebt)} still owed − {money(b.debtDrawn)} borrowed
+                  {inputs.addProductFeeToLoan && b.mortgageFees > 0 ? ' (including financed fees)' : ''} = <b>{money(-b.mortgageInflationBenefit, true)}</b>.</p>
+                <p>Interest after the principal adjustment averages <b>{money(borrowingCost / months)}/mo</b>.
+                  The cash calculation already includes principal, so it needs no separate adjustment.</p>
+              </>}
+              <h4>How rent is counted</h4>
+              <p>Rent starts at {fmtGBP(inputs.monthlyRent)}/mo and changes by {fmtPct(rentRise, 2)} each year.
+                With {fmtPct(inputs.generalInflationPct, 2)} inflation, that is {fmtPct(realRentRise, 2)} real growth.
+                Rent affects how much each side can invest. It never changes the loan.</p>
+              <p>Rent, rental extras and moves total {money(rentalCost)} over {months} months,
+                averaging <b>{money(rentalCost / months)}/mo</b> in {terms}.</p>
+            </div>
+          </div>
+        </details>
+      )}
+
       <div className="net-scroll">
         <table className="net-table tabular">
           <thead><tr>
@@ -125,7 +168,12 @@ export function NetCostBreakdown({ activeIndex, grossTotal, properties, results 
                         <i className={style} style={{ width: `${50 * Math.abs(impact) / maxBar}%` }} />
                       </span>
                     </div>
-                    {row.note && <small>{row.note}</small>}
+                    {row.note && <small>
+                      {row.note}
+                      {row.debt && (real
+                        ? ' Later payments are converted to today’s pounds. This amount is never paid to you.'
+                        : ' In nominal pounds these repayments and the remaining balance equal the amount borrowed, so the adjustment is £0.')}
+                    </small>}
                   </th>
                   <td className={other ? '' : style}>{money(row.amount / months, true)}</td>
                   <td>{other ? money(row.alternative / months, true) : fmtGBP(row.amount / years, true)}</td>
@@ -145,7 +193,7 @@ export function NetCostBreakdown({ activeIndex, grossTotal, properties, results 
       <p className="chart-sub net-explanation">
         {other ? 'Change is the second column of figures minus the first. ' :
           'The gross chart includes positive opportunity cost. Here you can see the upfront and monthly investment returns separately. '}
-        Your deposit and the principal you repay build equity. Shared bills cancel out. Investment returns use your {fmtPct(inputs.investmentReturnPct, 2)} annual assumption and selected tax treatment. Totals use unrounded figures.
+        Your deposit and the principal you repay build equity. Shared bills cancel out. Investment returns use your {fmtPct(inputs.investmentReturnPct, 2)} nominal annual assumption and selected tax treatment. Totals use unrounded figures.
       </p>
     </section>
   );
