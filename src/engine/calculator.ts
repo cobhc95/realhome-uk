@@ -353,6 +353,9 @@ export function runProjection(
     const councilDeltaThisMonth = inputs.enableCouncilTaxDelta
       ? (inputs.councilTaxDeltaAnnual * inflFactor) / 12
       : 0;
+    // Positive delta = Buying costs more; Negative delta = Renting costs more
+    const buyerExtraThisMonth = Math.max(0, councilDeltaThisMonth);
+    const renterExtraThisMonth = Math.max(0, -councilDeltaThisMonth);
 
     let buyerAnnualOutflow = 0;
     let renterAnnualOutflow = 0;
@@ -497,7 +500,7 @@ export function runProjection(
       cumGroundRent += groundRentThisMonth;
       cumCapex += capexThisMonth;
       cumCouncilDelta += councilDeltaThisMonth;
-      cumRent += rentThisMonth;
+      cumRent += rentThisMonth + renterExtraThisMonth;
 
       const buyerOutflow =
         monthlyPayment +
@@ -507,11 +510,11 @@ export function runProjection(
         groundRentThisMonth +
         leaseExtensionCostThisMonth +
         capexThisMonth +
-        councilDeltaThisMonth +
+        buyerExtraThisMonth +
         mortgageFeeThisMonth +
         moveCostBuyerThisMonth;
 
-      const renterOutflow = rentThisMonth + moveCostRenterThisMonth;
+      const renterOutflow = rentThisMonth + renterExtraThisMonth + moveCostRenterThisMonth;
 
       buyerAnnualOutflow += buyerOutflow;
       renterAnnualOutflow += renterOutflow;
@@ -637,7 +640,7 @@ export function runProjection(
     cumGroundRent +
     cumLeaseExtensionCost +
     cumCapex +
-    cumCouncilDelta +
+    Math.max(0, cumCouncilDelta) +
     cumFutureMoves +
     final.exitSellingCosts;
 

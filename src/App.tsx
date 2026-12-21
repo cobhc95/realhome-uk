@@ -357,7 +357,7 @@ export default function App() {
     isLeaseholdNow && inputs.groundRentMode !== 'peppercorn' ? inputs.groundRentAnnual / 12 : 0;
   const yr1InsuranceMo = inputs.enableInsurance ? inputs.buildingsInsuranceAnnual / 12 : 0;
   const yr1CapexMo = inputs.enableCapex ? sim.baseCase.annualCapexTotal / 12 : 0;
-  const yr1CouncilDeltaMo = inputs.enableCouncilTaxDelta ? inputs.councilTaxDeltaAnnual / 12 : 0;
+  const yr1CouncilDeltaMo = inputs.enableCouncilTaxDelta ? Math.max(0, inputs.councilTaxDeltaAnnual) / 12 : 0;
   const yr1MortgageMo = sim.baseCase.initialMonthlyMortgage;
   const totalSplitHouseMonthly =
     yr1MortgageMo + yr1MaintMo + yr1ServiceMo + yr1GroundRentMo + yr1InsuranceMo + yr1CapexMo + yr1CouncilDeltaMo;

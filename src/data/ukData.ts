@@ -270,11 +270,11 @@ export const DEFAULT_HOUSEHOLD_BILLS: HouseholdBillItem[] = [
 ];
 
 export const DEFAULT_EXTRA_BUYING_COSTS: HouseholdBillItem[] = [
-  { id: 'commute', emoji: '🚆', label: 'Extra Commute', monthlyCost: 100, enabled: false },
-  { id: 'gardening', emoji: '🌿', label: 'Gardening / Upkeep', monthlyCost: 40, enabled: false },
-  { id: 'council_diff', emoji: '🏛️', label: 'Council Tax Diff', monthlyCost: 40, enabled: false },
-  { id: 'energy_diff', emoji: '⚡', label: 'Extra Utilities', monthlyCost: 50, enabled: false },
-  { id: 'other_extra', emoji: '➕', label: 'Other Extra', monthlyCost: 50, enabled: false },
+  { id: 'commute', emoji: '🚆', label: 'Extra Commute', monthlyCost: 0, enabled: false },
+  { id: 'gardening', emoji: '🌿', label: 'Gardening / Upkeep', monthlyCost: 0, enabled: false },
+  { id: 'council_diff', emoji: '🏛️', label: 'Council Tax Diff', monthlyCost: 0, enabled: false },
+  { id: 'energy_diff', emoji: '⚡', label: 'Extra Utilities', monthlyCost: 0, enabled: false },
+  { id: 'other_extra', emoji: '➕', label: 'Other Extra', monthlyCost: 0, enabled: false },
 ];
 
 export const HISTORICAL_STRESS_TESTS = [

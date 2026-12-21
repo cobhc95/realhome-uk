@@ -337,7 +337,7 @@ export function buildCostPieSlices(baseCase: RunResult, showReal: boolean): PieS
     { label: '📜 Lease Extension Cost', value: val(b.leaseExtensionCosts), color: '#a855f7', oneOff: true },
     { label: '📄 Mortgage & Remortgage Fees', value: val(b.mortgageFees), color: '#9333ea' },
     { label: '🛡️ Buildings Insurance', value: val(b.buildingsInsurance), color: '#6366f1' },
-    { label: '➕ Extra Buying Costs (Commute/Garden/Diff)', value: val(b.councilTaxDelta), color: '#64748b' },
+    { label: '➕ Extra Buying Expenses (vs Rent)', value: Math.max(0, val(b.councilTaxDelta)), color: '#64748b' },
   ].filter((x) => x.value > 0);
 }
 

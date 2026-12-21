@@ -251,7 +251,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     const annualTotal = nextList.filter((b) => b.enabled).reduce((sum, b) => sum + b.monthlyCost, 0) * 12;
     onChange({
       extraBuyingCosts: nextList,
-      enableCouncilTaxDelta: annualTotal > 0,
+      enableCouncilTaxDelta: annualTotal !== 0,
       councilTaxDeltaAnnual: annualTotal,
     });
   };
@@ -804,15 +804,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </p>
         </div>
 
-        {/* ROW 5: Extra Expenses (Buying vs Renting Only) */}
+        {/* ROW 5: Extra Expenses (Buying vs Renting — Positive = Buy more, Negative = Rent more) */}
         <div className="deck-card">
           <div className="deck-card-head">
-            <span className="deck-card-title">➕ Extra Buying Expenses (vs Renting)</span>
+            <span className="deck-card-title">⚖️ Extra Expenses (Buy vs Rent)</span>
             <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
-              <span className={`mini-pill tabular ${totalExtraBuyingMonthly > 0 ? 'risk' : ''}`} style={{ fontSize: 11.5 }}>
-                +{fmtGBP(totalExtraBuyingMonthly)}/mo
+              <span
+                className={`mini-pill tabular ${
+                  totalExtraBuyingMonthly > 0 ? 'risk' : totalExtraBuyingMonthly < 0 ? '' : ''
+                }`}
+                style={{ fontSize: 11.5 }}
+              >
+                {totalExtraBuyingMonthly > 0
+                  ? `+${fmtGBP(totalExtraBuyingMonthly)}/mo buy`
+                  : totalExtraBuyingMonthly < 0
+                  ? `${fmtGBP(Math.abs(totalExtraBuyingMonthly))}/mo rent`
+                  : '£0/mo diff'}
               </span>
-              {totalExtraBuyingMonthly > 0 && (
+              {inputs.extraBuyingCosts.some((b) => b.enabled) && (
                 <button
                   type="button"
                   className="preset-pill"
@@ -831,37 +840,78 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </div>
           </div>
 
-          <div className="bills-grid">
+          <div style={{ display: 'flex', gap: 10, fontSize: 11, flexWrap: 'wrap', color: 'var(--ink-secondary)' }}>
+            <span><strong className="danger-text">+ Positive</strong> = Buying costs more</span>
+            <span><strong className="positive-text">− Negative</strong> = Renting costs more</span>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             {inputs.extraBuyingCosts.map((item) => (
               <div
                 key={item.id}
                 className={`bill-row ${item.enabled ? 'enabled' : ''}`}
+                style={{ flexDirection: 'column', alignItems: 'stretch', gap: 4, padding: '6px 9px' }}
               >
-                <label className="bill-check">
-                  <input
-                    type="checkbox"
-                    checked={item.enabled}
-                    onChange={(e) => updateExtraBuying(item.id, { enabled: e.target.checked })}
-                  />
-                  <span>
-                    {item.emoji} {item.label}
-                  </span>
-                </label>
-                <div style={{ width: 82, flexShrink: 0 }}>
-                  <FreeNumberInput
-                    value={item.monthlyCost}
-                    onChange={(v) => updateExtraBuying(item.id, { monthlyCost: Math.max(0, v) })}
-                    prefix="£"
-                    min={0}
-                    decimals={0}
-                    compact
-                  />
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <label className="bill-check">
+                    <input
+                      type="checkbox"
+                      checked={item.enabled}
+                      onChange={(e) => updateExtraBuying(item.id, { enabled: e.target.checked })}
+                    />
+                    <span>
+                      {item.emoji} {item.label}
+                    </span>
+                  </label>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <span
+                      style={{
+                        fontSize: 10,
+                        fontWeight: 700,
+                        color: !item.enabled
+                          ? 'var(--ink-muted)'
+                          : item.monthlyCost > 0
+                          ? 'var(--risk)'
+                          : item.monthlyCost < 0
+                          ? 'var(--buy)'
+                          : 'var(--ink-muted)',
+                      }}
+                    >
+                      {!item.enabled
+                        ? 'off'
+                        : item.monthlyCost > 0
+                        ? 'buy +'
+                        : item.monthlyCost < 0
+                        ? 'rent +'
+                        : 'even'}
+                    </span>
+                    <div style={{ width: 82 }}>
+                      <FreeNumberInput
+                        value={item.monthlyCost}
+                        onChange={(v) => updateExtraBuying(item.id, { monthlyCost: v, enabled: true })}
+                        prefix="£"
+                        min={-5000}
+                        max={5000}
+                        decimals={0}
+                        compact
+                      />
+                    </div>
+                  </div>
                 </div>
+                <input
+                  type="range"
+                  min={-300}
+                  max={300}
+                  step={10}
+                  value={Math.max(-300, Math.min(300, item.monthlyCost))}
+                  onChange={(e) => updateExtraBuying(item.id, { monthlyCost: Number(e.target.value), enabled: true })}
+                  aria-label={`${item.label} monthly difference`}
+                />
               </div>
             ))}
           </div>
           <p className="field-hint">
-            Only tick extra costs you pay when <strong>buying instead of renting</strong> (e.g. further commute, gardening, higher council band). Included in Buy vs Rent.
+            Drag left (<strong>−</strong>) if renting costs more, or right (<strong>+</strong>) if buying costs more. Free-type any £/mo value to auto-enable.
           </p>
         </div>
       </section>
