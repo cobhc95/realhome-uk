@@ -665,8 +665,10 @@ export default function App() {
                     <strong>{fmtCompactGBP(deflate(sim.worstCase.final.renterNetWealth, dWorst, showReal))}</strong>
                   </div>
                   <div className="scenario-compare-row">
-                    <span>Avg real cost (vs {fmtGBP(deflate(sim.worstCase.effectiveMonthlyCostRenting, dWorst, showReal))} rent):</span>
-                    <strong>{fmtGBP(worstEffMo)}/mo</strong>
+                    <span>{worstEffMo < 0 ? 'Avg net gain (house pays you):' : `Avg real cost (vs ${fmtGBP(deflate(sim.worstCase.effectiveMonthlyCostRenting, dWorst, showReal))} rent):`}</span>
+                    <strong className={worstEffMo < 0 ? 'positive-text' : ''}>
+                      {worstEffMo < 0 ? `+${fmtGBP(Math.abs(worstEffMo))}/mo` : `${fmtGBP(worstEffMo)}/mo`}
+                    </strong>
                   </div>
                 </div>
                 <div className={`scenario-verdict tabular ${worstDelta >= 0 ? 'buy' : 'rent'}`}>
@@ -709,8 +711,10 @@ export default function App() {
                     <strong>{fmtCompactGBP(deflate(sim.baseCase.final.renterNetWealth, dBase, showReal))}</strong>
                   </div>
                   <div className="scenario-compare-row">
-                    <span>Avg real cost (vs {fmtGBP(effMonthlyRent)} rent):</span>
-                    <strong>{fmtGBP(effMonthlyBuy)}/mo</strong>
+                    <span>{effMonthlyBuy < 0 ? 'Avg net gain (house pays you):' : `Avg real cost (vs ${fmtGBP(effMonthlyRent)} rent):`}</span>
+                    <strong className={effMonthlyBuy < 0 ? 'positive-text' : ''}>
+                      {effMonthlyBuy < 0 ? `+${fmtGBP(Math.abs(effMonthlyBuy))}/mo` : `${fmtGBP(effMonthlyBuy)}/mo`}
+                    </strong>
                   </div>
                 </div>
                 <div className={`scenario-verdict tabular ${baseDelta >= 0 ? 'buy' : 'rent'}`}>
@@ -753,8 +757,10 @@ export default function App() {
                     <strong>{fmtCompactGBP(deflate(sim.bestCase.final.renterNetWealth, dBest, showReal))}</strong>
                   </div>
                   <div className="scenario-compare-row">
-                    <span>Avg real cost (vs {fmtGBP(deflate(sim.bestCase.effectiveMonthlyCostRenting, dBest, showReal))} rent):</span>
-                    <strong>{fmtGBP(bestEffMo)}/mo</strong>
+                    <span>{bestEffMo < 0 ? 'Avg net gain (house pays you):' : `Avg real cost (vs ${fmtGBP(deflate(sim.bestCase.effectiveMonthlyCostRenting, dBest, showReal))} rent):`}</span>
+                    <strong className={bestEffMo < 0 ? 'positive-text' : ''}>
+                      {bestEffMo < 0 ? `+${fmtGBP(Math.abs(bestEffMo))}/mo` : `${fmtGBP(bestEffMo)}/mo`}
+                    </strong>
                   </div>
                 </div>
                 <div className={`scenario-verdict tabular ${bestDelta >= 0 ? 'buy' : 'rent'}`}>
