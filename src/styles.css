@@ -1812,17 +1812,16 @@ table.heatmap td {
 /* Multi-Property Comparison Switcher Bar & Table */
 .property-bar {
   position: sticky;
-  top: calc(var(--header-h, 66px) + 6px);
+  top: var(--header-h, 60px);
   z-index: 30;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
   flex-wrap: wrap;
-  background: var(--header-bg);
-  backdrop-filter: blur(10px);
+  background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  border-radius: 0 0 var(--radius-md) var(--radius-md);
   padding: 8px 12px;
   box-shadow: var(--shadow-md);
 }
