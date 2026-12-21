@@ -949,12 +949,19 @@ export default function App() {
             {properties.length >= 2 && (
               <button
                 type="button"
-                className={`btn ${activeTab === 'compare' ? 'btn-primary' : ''}`}
+                className={`btn ${activeTab === 'compare' ? '' : 'btn-primary'}`}
                 style={{ padding: '5px 11px', fontSize: 12, whiteSpace: 'nowrap' }}
-                onClick={() => setActiveTab('compare')}
+                onClick={() => {
+                  setActiveTab((prev) => (prev === 'compare' ? 'wealth' : 'compare'));
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
               >
                 <Scale size={14} />
-                <span>Compare All ({properties.length})</span>
+                <span>
+                  {activeTab === 'compare'
+                    ? `← Back to ${activeProperty.label}`
+                    : `Compare All (${properties.length})`}
+                </span>
               </button>
             )}
           </section>
@@ -964,6 +971,25 @@ export default function App() {
             </div>
           )}
 
+          {activeTab === 'compare' ? (
+            <section className="tabs-card" key={`compare-top-${darkTheme ? 'dark' : 'light'}`}>
+              <PropertyComparePanel
+                properties={properties}
+                sims={allSims}
+                activeId={activeProperty.id}
+                horizonYears={inputs.horizonYears}
+                showReal={showReal}
+                onSelect={(id) => {
+                  handleSelectProperty(id);
+                }}
+                onAdd={() => handleAddProperty()}
+                onClone={(id) => handleAddProperty(id)}
+                onRemove={handleRemoveProperty}
+                onChangeHorizon={(yr) => updateInputs({ horizonYears: yr })}
+              />
+            </section>
+          ) : (
+            <>
           {/* Executive Verdict Banner + Scenario Range Cards */}
           <section className="hero-card">
             <div className="hero-top">
@@ -1552,8 +1578,11 @@ export default function App() {
               </button>
               <button
                 type="button"
-                className={`tab-btn ${activeTab === 'compare' ? 'active' : ''}`}
-                onClick={() => setActiveTab('compare')}
+                className="tab-btn"
+                onClick={() => {
+                  setActiveTab('compare');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
               >
                 <Scale size={15} />
                 <span>Compare{properties.length >= 2 ? ` (${properties.length})` : ''}</span>
@@ -2177,22 +2206,9 @@ export default function App() {
               </div>
             )}
 
-            {/* TAB 6: MULTI-PROPERTY COMPARISON */}
-            {activeTab === 'compare' && (
-              <PropertyComparePanel
-                properties={properties}
-                sims={allSims}
-                activeId={activeProperty.id}
-                horizonYears={inputs.horizonYears}
-                showReal={showReal}
-                onSelect={handleSelectProperty}
-                onAdd={() => handleAddProperty()}
-                onClone={(id) => handleAddProperty(id)}
-                onRemove={handleRemoveProperty}
-                onChangeHorizon={(yr) => updateInputs({ horizonYears: yr })}
-              />
-            )}
           </section>
+            </>
+          )}
 
           <footer className="footer-note">
             Historical house prices derived from Nationwide Building Society House Price Index annual averages (1975–2024 exact annual averages; 2025 ~£271,500 est. from Q1–Q4 2025). Tax rates reflect post-April 2025 England/NI SDLT, Scottish LBTT, and Welsh LTT bands. 100% client-side — your data never leaves your browser. Educational estimator only, not regulated financial advice.
