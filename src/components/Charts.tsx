@@ -329,16 +329,30 @@ export const CostBreakdownPieChart: React.FC<{
       if (!chartArea) return;
       const cx = (chartArea.left + chartArea.right) / 2;
       const cy = (chartArea.top + chartArea.bottom) / 2;
+
+      // Adapt center text contrast if user runs a dark-mode browser extension or OS dark override
+      let isDarkBg = false;
+      try {
+        const bg = window.getComputedStyle(document.body).backgroundColor;
+        const m = bg.match(/\d+/g);
+        if (m && m.length >= 3) {
+          const lum = (0.299 * Number(m[0]) + 0.587 * Number(m[1]) + 0.114 * Number(m[2])) / 255;
+          isDarkBg = lum < 0.45;
+        }
+      } catch {
+        isDarkBg = false;
+      }
+
       ctx.save();
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillStyle = '#6c7686';
+      ctx.fillStyle = isDarkBg ? '#a3adb8' : '#6c7686';
       ctx.font = `600 10.5px ${FONT_FAMILY}`;
       ctx.fillText(centerLabel ?? 'Total Gross Cost', cx, cy - 12);
-      ctx.fillStyle = '#141923';
+      ctx.fillStyle = isDarkBg ? '#f8fafc' : '#141923';
       ctx.font = `750 18px ${FONT_FAMILY}`;
       ctx.fillText(fmtCompactGBP(total), cx, cy + 7);
-      ctx.fillStyle = '#6c7686';
+      ctx.fillStyle = isDarkBg ? '#a3adb8' : '#6c7686';
       ctx.font = `500 10.5px ${FONT_FAMILY}`;
       ctx.fillText(`${fmtGBP(avgPerYr)}/yr avg`, cx, cy + 25);
       ctx.restore();

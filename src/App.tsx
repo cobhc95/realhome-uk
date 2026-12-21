@@ -970,7 +970,7 @@ export default function App() {
                 </p>
               </div>
               <div className="mini-pill tabular">
-                Total: {fmtGBP(pieTotal)} · {fmtGBP(pieTotal / inputs.horizonYears)}/yr · {fmtGBP(pieTotal / (inputs.horizonYears * 12))}/mo
+                Total: {fmtGBP(pieTotal)} (incl. one-off costs)
               </div>
             </div>
 
@@ -980,66 +980,84 @@ export default function App() {
               </div>
 
               <div style={{ overflowX: 'auto' }}>
-                <table className="pie-legend-table">
-                  <thead>
-                    <tr>
-                      <th>Cost Category</th>
-                      <th>Share</th>
-                      <th>Per Year</th>
-                      <th>Per Month</th>
-                      <th>{inputs.horizonYears}-Yr Total</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {pieSlices.map((s) => {
-                      const pct = (s.value / pieTotal) * 100;
-                      const perYr = s.value / inputs.horizonYears;
-                      const perMo = perYr / 12;
-                      return (
-                        <tr key={s.label}>
-                          <td>
-                            <span className="pie-dot" style={{ background: s.color }} />
-                            {s.label}
-                            {s.oneOff && (
-                              <span
-                                style={{
-                                  marginLeft: 6,
-                                  fontSize: 9.5,
-                                  fontWeight: 700,
-                                  padding: '1px 5px',
-                                  borderRadius: 99,
-                                  background: 'var(--surface-muted)',
-                                  color: 'var(--ink-muted)',
-                                }}
-                                title="One-off transaction cost (shown spread over your years owned for comparison only)"
-                              >
-                                one-off
-                              </span>
-                            )}
-                          </td>
-                          <td style={{ color: '#5a6475' }}>{pct.toFixed(1)}%</td>
-                          <td style={s.oneOff ? { color: '#6c7686' } : undefined}>
-                            {s.oneOff ? `~${fmtGBP(perYr)}/yr*` : <strong>{fmtGBP(perYr)}/yr</strong>}
-                          </td>
-                          <td style={s.oneOff ? { color: '#6c7686' } : undefined}>
-                            {s.oneOff ? `~${fmtGBP(perMo)}/mo*` : `${fmtGBP(perMo)}/mo`}
-                          </td>
-                          <td>{s.oneOff ? <strong>{fmtGBP(s.value)}</strong> : <span style={{ color: '#5a6475' }}>{fmtGBP(s.value)}</span>}</td>
-                        </tr>
-                      );
-                    })}
-                    <tr style={{ fontWeight: 750, background: '#faf9f5' }}>
-                      <td>Total Gross Cost + Opp. Cost</td>
-                      <td>100%</td>
-                      <td>{fmtGBP(pieTotal / inputs.horizonYears)}/yr</td>
-                      <td>{fmtGBP(pieTotal / (inputs.horizonYears * 12))}/mo</td>
-                      <td>{fmtGBP(pieTotal)}</td>
-                    </tr>
-                  </tbody>
-                </table>
-                <p className="field-hint" style={{ marginTop: 6 }}>
-                  * Items tagged <strong>one-off</strong> (stamp duty, moving/legal/selling fees, lease extension) are <strong>NOT paid monthly</strong> — they are charged only once on buy/sell (plus any extra moves). Their per-year/per-month columns simply average the lump sum across your {inputs.horizonYears} years owned for easy comparison.
-                </p>
+                {(() => {
+                  const recurringSlices = pieSlices.filter((s) => !s.oneOff);
+                  const oneOffSlices = pieSlices.filter((s) => s.oneOff);
+                  const recurringTotal = recurringSlices.reduce((s, x) => s + x.value, 0);
+                  const oneOffTotal = oneOffSlices.reduce((s, x) => s + x.value, 0);
+                  return (
+                    <>
+                      <table className="pie-legend-table">
+                        <thead>
+                          <tr>
+                            <th>Recurring Costs</th>
+                            <th>Share</th>
+                            <th>Per Year</th>
+                            <th>Per Month</th>
+                            <th>{inputs.horizonYears}-Yr Total</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {recurringSlices.map((s) => {
+                            const pct = (s.value / pieTotal) * 100;
+                            const perYr = s.value / inputs.horizonYears;
+                            const perMo = perYr / 12;
+                            return (
+                              <tr key={s.label}>
+                                <td>
+                                  <span className="pie-dot" style={{ background: s.color }} />
+                                  {s.label}
+                                </td>
+                                <td style={{ color: '#5a6475' }}>{pct.toFixed(1)}%</td>
+                                <td><strong>{fmtGBP(perYr)}/yr</strong></td>
+                                <td>{fmtGBP(perMo)}/mo</td>
+                                <td style={{ color: '#5a6475' }}>{fmtGBP(s.value)}</td>
+                              </tr>
+                            );
+                          })}
+                          <tr style={{ fontWeight: 700, background: 'var(--surface-alt)' }}>
+                            <td>Recurring Subtotal</td>
+                            <td>{((recurringTotal / pieTotal) * 100).toFixed(1)}%</td>
+                            <td>{fmtGBP(recurringTotal / inputs.horizonYears)}/yr</td>
+                            <td>{fmtGBP(recurringTotal / (inputs.horizonYears * 12))}/mo</td>
+                            <td>{fmtGBP(recurringTotal)}</td>
+                          </tr>
+                          {oneOffSlices.length > 0 && (
+                            <>
+                              <tr>
+                                <th colSpan={5} style={{ textAlign: 'left', paddingTop: 10, color: 'var(--ink-secondary)' }}>
+                                  One-Off Costs (Paid Once — Not Recurring)
+                                </th>
+                              </tr>
+                              {oneOffSlices.map((s) => {
+                                const pct = (s.value / pieTotal) * 100;
+                                return (
+                                  <tr key={s.label}>
+                                    <td>
+                                      <span className="pie-dot" style={{ background: s.color }} />
+                                      {s.label}
+                                    </td>
+                                    <td style={{ color: '#5a6475' }}>{pct.toFixed(1)}%</td>
+                                    <td style={{ color: '#6c7686' }}>—</td>
+                                    <td style={{ color: '#6c7686' }}>—</td>
+                                    <td><strong>{fmtGBP(s.value)}</strong></td>
+                                  </tr>
+                                );
+                              })}
+                            </>
+                          )}
+                          <tr style={{ fontWeight: 750, background: 'var(--surface-muted)' }}>
+                            <td>Grand Total (Recurring + One-Off)</td>
+                            <td>100%</td>
+                            <td style={{ color: '#6c7686' }}>—</td>
+                            <td style={{ color: '#6c7686' }}>—</td>
+                            <td>{fmtGBP(recurringTotal + oneOffTotal)}</td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </>
+                  );
+                })()}
               </div>
             </div>
           </section>
