@@ -296,7 +296,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               inputMax={25000}
               decimals={1}
               rightBadge={
-                <span className="tabular" style={{ fontSize: 11, fontWeight: 700, color: '#0f766e' }}>
+                <span className="tabular" style={{ fontSize: 11, fontWeight: 700, color: 'var(--buy)' }}>
                   {fmtGBP(inputs.propertyPrice)}
                 </span>
               }
@@ -305,7 +305,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <div className="field" style={{ gap: 3 }}>
               <div className="field-row">
                 <span className="field-label">Deposit (% or £)</span>
-                <span className="tabular" style={{ fontSize: 10.5, color: '#6c7686' }}>
+                <span className="tabular" style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>
                   Loan {fmtGBP(loanGBP)}
                 </span>
               </div>
@@ -396,7 +396,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <span className="mini-pill tabular" style={{ fontSize: 11.5 }}>
                 {taxPreview.taxName}: {fmtGBP(taxPreview.total)}
               </span>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, color: '#5a6475' }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, color: 'var(--ink-secondary)' }}>
                 After fix:
                 <span style={{ width: 68 }}>
                   <FreeNumberInput
@@ -515,7 +515,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </div>
 
             <div className="deck-foot-line">
-              <span style={{ fontSize: 11.5, color: '#6c7686' }}>
+              <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
                 {inputs.historicalStartYear}–{inputs.historicalEndYear}: {fmtPct(activeWindowCagr, 2)}/yr
               </span>
               <button
@@ -604,7 +604,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <div className="deck-card">
             <div className="deck-card-head">
               <span className="deck-card-title">🔑 Equivalent Rent</span>
-              <span className="tabular" style={{ fontSize: 11, fontWeight: 700, color: '#b45309' }}>
+              <span className="tabular" style={{ fontSize: 11, fontWeight: 700, color: 'var(--rent)' }}>
                 {fmtGBP(inputs.monthlyRent)}/mo
               </span>
             </div>
@@ -646,7 +646,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <div className="deck-card">
           <div className="deck-card-head">
             <span className="deck-card-title">⚙️ Costs &amp; Customisations</span>
-            <span style={{ fontSize: 11.5, color: '#6c7686' }}>Click any card to edit</span>
+            <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>Click any card to edit</span>
           </div>
           <div className="tile-grid">
             <button
@@ -937,7 +937,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       <div className="info-banner tabular">
                         <strong>Total one-off buying cost: {fmtGBP(inputs.buyingConveyancing + inputs.surveyCost + inputs.removalsBuyCost + inputs.brokerFee)}</strong>
                         {!inputs.includeSellingCosts && (
-                          <div style={{ marginTop: 4, fontSize: 11.5, color: '#5a6475' }}>
+                          <div style={{ marginTop: 4, fontSize: 11.5, color: 'var(--ink-secondary)' }}>
                             No selling event added — estate agent &amp; exit legal fees are <strong>£0</strong> unless you click <strong>+ Add Selling Event</strong> above.
                           </div>
                         )}
@@ -1025,7 +1025,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     </div>
                     {inputs.enableCapex && (
                       <div className="capex-list">
-                        <div className="capex-item" style={{ fontSize: 10, color: '#6c7686', fontWeight: 700 }}>
+                        <div className="capex-item" style={{ fontSize: 10, color: 'var(--ink-muted)', fontWeight: 700 }}>
                           <span /><span>Item</span><span>Cost (£)</span><span>Life (yr)</span>
                         </div>
                         {inputs.capexItems.map((item) => (
@@ -1065,7 +1065,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   {!isLeasehold ? (
                     <div className="info-banner" style={{ fontSize: 12.5 }}>
                       <strong>✅ Freehold House selected.</strong> No lease length, ground rent, or lease extension costs apply. Select <strong>Leasehold Flat</strong> or <strong>Leasehold House</strong> above to configure leasehold terms.
-                      <div style={{ marginTop: 6, fontSize: 11.5, color: '#5a6475' }}>
+                      <div style={{ marginTop: 6, fontSize: 11.5, color: 'var(--ink-secondary)' }}>
                         Tip: If your freehold new-build has an estate management charge, turn on item 3 inside <strong>🧾 5 Overlooked Costs</strong>.
                       </div>
                     </div>

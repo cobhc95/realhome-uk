@@ -883,7 +883,7 @@ export default function App() {
                       }}
                       aria-label="Partner A percentage"
                     />
-                    <span style={{ fontSize: 12, fontWeight: 700, color: '#5a6475' }}>%</span>
+                    <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink-secondary)' }}>%</span>
                   </div>
 
                   <div style={{ flex: '1 1 160px', minWidth: 130 }}>
@@ -945,7 +945,7 @@ export default function App() {
                         </span>
                       </div>
                       <div className="partner-big tabular">
-                        {fmtGBP(totalSplitMonthly * p.share)}<span style={{ fontSize: 13, fontWeight: 600, color: '#6c7686' }}>/mo</span>
+                        {fmtGBP(totalSplitMonthly * p.share)}<span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-muted)' }}>/mo</span>
                       </div>
                       <div className="partner-sub tabular">
                         Upfront needed (Day 1): <strong>{fmtGBP(sim.baseCase.upfrontCashBuyer * p.share)}</strong> · vs rent share <strong>{fmtGBP((yr1RenterMonthly + totalBillsMonthly) * p.share)}/mo</strong> ({billsShortTag})
@@ -1061,10 +1061,10 @@ export default function App() {
                                     </div>
                                   )}
                                 </td>
-                                <td style={{ color: '#5a6475' }}>{pct.toFixed(1)}%</td>
+                                <td style={{ color: 'var(--ink-secondary)' }}>{pct.toFixed(1)}%</td>
                                 <td><strong>{fmtGBP(perYr)}/yr</strong></td>
                                 <td>{fmtGBP(perMo)}/mo</td>
-                                <td style={{ color: '#5a6475' }}>{fmtGBP(s.value)}</td>
+                                <td style={{ color: 'var(--ink-secondary)' }}>{fmtGBP(s.value)}</td>
                               </tr>
                             );
                           })}
@@ -1090,9 +1090,9 @@ export default function App() {
                                       <span className="pie-dot" style={{ background: s.color }} />
                                       {s.label}
                                     </td>
-                                    <td style={{ color: '#5a6475' }}>{pct.toFixed(1)}%</td>
-                                    <td style={{ color: '#6c7686' }}>—</td>
-                                    <td style={{ color: '#6c7686' }}>—</td>
+                                    <td style={{ color: 'var(--ink-secondary)' }}>{pct.toFixed(1)}%</td>
+                                    <td style={{ color: 'var(--ink-muted)' }}>—</td>
+                                    <td style={{ color: 'var(--ink-muted)' }}>—</td>
                                     <td><strong>{fmtGBP(s.value)}</strong></td>
                                   </tr>
                                 );
@@ -1102,8 +1102,8 @@ export default function App() {
                           <tr style={{ fontWeight: 750, background: 'var(--surface-muted)' }}>
                             <td>Grand Total (Recurring + One-Off)</td>
                             <td>100%</td>
-                            <td style={{ color: '#6c7686' }}>—</td>
-                            <td style={{ color: '#6c7686' }}>—</td>
+                            <td style={{ color: 'var(--ink-muted)' }}>—</td>
+                            <td style={{ color: 'var(--ink-muted)' }}>—</td>
                             <td>{fmtGBP(recurringTotal + oneOffTotal)}</td>
                           </tr>
                         </tbody>
@@ -1116,7 +1116,7 @@ export default function App() {
           </section>
 
           {/* Main Tabbed Analytics Card */}
-          <section className="tabs-card">
+          <section className="tabs-card" key={`tabs-${darkTheme ? 'dark' : 'light'}`}>
             <nav className="tabs-bar" role="tablist">
               <button
                 type="button"
@@ -1256,14 +1256,14 @@ export default function App() {
                           </tr>
                           {b.groundRent > 0 && (
                             <tr>
-                              <td style={{ paddingLeft: 20, color: '#6c7686' }}>↳ Ground Rent</td>
-                              <td style={{ color: '#6c7686' }}>{fmtGBP(deflate(b.groundRent, dBase, showReal))}</td>
+                              <td style={{ paddingLeft: 20, color: 'var(--ink-muted)' }}>↳ Ground Rent</td>
+                              <td style={{ color: 'var(--ink-muted)' }}>{fmtGBP(deflate(b.groundRent, dBase, showReal))}</td>
                             </tr>
                           )}
                           {b.leaseExtensionCosts > 0 && (
                             <tr>
-                              <td style={{ paddingLeft: 20, color: '#6c7686' }}>↳ Lease Extension Cost</td>
-                              <td style={{ color: '#6c7686' }}>{fmtGBP(deflate(b.leaseExtensionCosts, dBase, showReal))}</td>
+                              <td style={{ paddingLeft: 20, color: 'var(--ink-muted)' }}>↳ Lease Extension Cost</td>
+                              <td style={{ color: 'var(--ink-muted)' }}>{fmtGBP(deflate(b.leaseExtensionCosts, dBase, showReal))}</td>
                             </tr>
                           )}
                           <tr>
@@ -1317,7 +1317,7 @@ export default function App() {
                 <div className="window-bar">
                   <div>
                     <strong style={{ fontSize: 13 }}>Select Historical Average Period:</strong>
-                    <div style={{ fontSize: 11.5, color: '#4a5568' }}>
+                    <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }}>
                       Shaded band below shows your chosen window ({inputs.historicalStartYear}–{inputs.historicalEndYear}:{' '}
                       <strong>{fmtPct(cagrBetweenYears(inputs.historicalStartYear, inputs.historicalEndYear), 2)}/yr CAGR</strong>).
                     </div>
@@ -1419,7 +1419,7 @@ export default function App() {
                             <tr key={rs.horizonYears}>
                               <td><strong>{rs.horizonYears} yrs</strong></td>
                               <td className={rs.minCagr < 0 ? 'danger-text' : ''}>
-                                {fmtPct(rs.minCagr, 1, true)} <span style={{ color: '#6c7686', fontSize: 10 }}>({rs.minStartYear})</span>
+                                {fmtPct(rs.minCagr, 1, true)} <span style={{ color: 'var(--ink-muted)', fontSize: 10 }}>({rs.minStartYear})</span>
                               </td>
                               <td>{fmtPct(rs.medianCagr, 1, true)}</td>
                               <td className="positive-text">{fmtPct(rs.maxCagr, 1, true)}</td>
@@ -1449,7 +1449,7 @@ export default function App() {
                           <div className={`tabular ${delta >= 0 ? 'positive-text' : 'negative-text'}`} style={{ fontSize: 14 }}>
                             {delta >= 0 ? `Buy +${fmtCompactGBP(delta)}` : `Rent +${fmtCompactGBP(Math.abs(delta))}`}
                           </div>
-                          <div className="tabular" style={{ fontSize: 11, color: '#6c7686', marginTop: 4 }}>
+                          <div className="tabular" style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 4 }}>
                             Home CAGR: {fmtPct(st.houseCagrPct, 1, true)}/yr
                             {st.everNegativeEquity && (
                               <span className="danger-text"> · Neg Equity</span>
@@ -1470,7 +1470,7 @@ export default function App() {
                   <div className="window-bar">
                     <div>
                       <strong style={{ fontSize: 13 }}>Viewing Leasehold Simulator Preview</strong>
-                      <div style={{ fontSize: 11.5, color: '#4a5568' }}>
+                      <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }}>
                         You currently have <strong>Freehold House</strong> selected. Switch below to fold lease decay, ground rent, service charge &amp; extension cost into the main Buy vs Rent verdict.
                       </div>
                     </div>
@@ -1496,7 +1496,7 @@ export default function App() {
                       }}
                     >
                       <div className="risk-chip-label">{flag.title}</div>
-                      <div style={{ fontSize: 11.2, color: '#4a5568', marginTop: 4, lineHeight: 1.35 }}>
+                      <div style={{ fontSize: 11.2, color: 'var(--ink-secondary)', marginTop: 4, lineHeight: 1.35 }}>
                         {flag.detail}
                       </div>
                     </div>
@@ -1774,7 +1774,7 @@ export default function App() {
                                 val >= 0
                                   ? `rgba(15, 118, 110, ${0.12 + mag * 0.65})`
                                   : `rgba(217, 119, 6, ${0.12 + mag * 0.65})`;
-                              const color = mag > 0.48 ? '#ffffff' : '#141923';
+                              const color = darkTheme ? '#f8fafc' : mag > 0.48 ? '#ffffff' : '#141923';
                               return (
                                 <td key={ci} style={{ background: bg, color }}>
                                   {fmtCompactGBP(val, true)}

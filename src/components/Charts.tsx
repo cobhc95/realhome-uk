@@ -39,11 +39,28 @@ ChartJS.register(
 
 const FONT_FAMILY = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, sans-serif";
 
+function getChartTheme() {
+  const isDark = typeof document !== 'undefined' && document.documentElement.dataset.theme === 'dark';
+  return {
+    isDark,
+    text: isDark ? '#e2e8f0' : '#141923',
+    muted: isDark ? '#94a3b8' : '#6c7686',
+    grid: isDark ? 'rgba(148, 163, 184, 0.16)' : '#eceae2',
+    tooltipBg: isDark ? '#0b0f14' : '#141923',
+    tooltipBorder: isDark ? '#334155' : 'transparent',
+    surfaceBorder: isDark ? '#161b23' : '#ffffff',
+    buyLine: isDark ? '#2dd4bf' : '#0f766e',
+    rentLine: isDark ? '#fbbf24' : '#d97706',
+    riskLine: isDark ? '#fb7185' : '#be123c',
+  };
+}
+
 /* 1. Fan Chart: Net Wealth Buying (P10–P90) vs Renting + Investing */
 export const NetWealthFanChart: React.FC<{
   sim: SimulationSummary;
   inputs: CalculatorInputs;
 }> = ({ sim, inputs }) => {
+  const ct = getChartTheme();
   const showReal = inputs.showRealTerms;
   const labels = sim.trajectory.years.map((y) => `Yr ${y}`);
   const deflators = sim.baseCase.snapshots.map((s) => s.deflator);
@@ -126,6 +143,7 @@ export const NetWealthFanChart: React.FC<{
       legend: {
         position: 'bottom',
         labels: {
+          color: ct.muted,
           font: { family: FONT_FAMILY, size: 11 },
           boxWidth: 12,
           usePointStyle: true,
@@ -133,7 +151,9 @@ export const NetWealthFanChart: React.FC<{
         },
       },
       tooltip: {
-        backgroundColor: '#141923',
+        backgroundColor: ct.tooltipBg,
+        borderColor: ct.tooltipBorder,
+        borderWidth: ct.isDark ? 1 : 0,
         titleFont: { family: FONT_FAMILY, size: 12, weight: 'bold' },
         bodyFont: { family: FONT_FAMILY, size: 11.5 },
         padding: 10,
@@ -145,13 +165,13 @@ export const NetWealthFanChart: React.FC<{
     scales: {
       x: {
         grid: { display: false },
-        ticks: { font: { family: FONT_FAMILY, size: 11 }, color: '#6c7686' },
+        ticks: { font: { family: FONT_FAMILY, size: 11 }, color: ct.muted },
       },
       y: {
-        grid: { color: '#eceae2' },
+        grid: { color: ct.grid },
         ticks: {
           font: { family: FONT_FAMILY, size: 11 },
-          color: '#6c7686',
+          color: ct.muted,
           callback: (v) => fmtCompactGBP(Number(v)),
         },
       },
@@ -166,6 +186,7 @@ export const AnnualOutflowChart: React.FC<{
   baseCase: RunResult;
   showReal: boolean;
 }> = ({ baseCase, showReal }) => {
+  const ct = getChartTheme();
   const labels = baseCase.snapshots.map((s) => `Yr ${s.year}`);
   const data: ChartData<'line'> = {
     labels,
@@ -199,19 +220,21 @@ export const AnnualOutflowChart: React.FC<{
     maintainAspectRatio: false,
     interaction: { mode: 'index', intersect: false },
     plugins: {
-      legend: { position: 'bottom', labels: { font: { family: FONT_FAMILY, size: 11 }, usePointStyle: true } },
+      legend: { position: 'bottom', labels: { color: ct.muted, font: { family: FONT_FAMILY, size: 11 }, usePointStyle: true } },
       tooltip: {
-        backgroundColor: '#141923',
+        backgroundColor: ct.tooltipBg,
+        borderColor: ct.tooltipBorder,
+        borderWidth: ct.isDark ? 1 : 0,
         callbacks: {
           label: (ctx) => `${ctx.dataset.label}: ${fmtGBP(Number(ctx.parsed.y))}/yr`,
         },
       },
     },
     scales: {
-      x: { grid: { display: false }, ticks: { font: { size: 11 }, color: '#6c7686' } },
+      x: { grid: { display: false }, ticks: { font: { size: 11 }, color: ct.muted } },
       y: {
-        grid: { color: '#eceae2' },
-        ticks: { font: { size: 11 }, color: '#6c7686', callback: (v) => fmtCompactGBP(Number(v)) },
+        grid: { color: ct.grid },
+        ticks: { font: { size: 11 }, color: ct.muted, callback: (v) => fmtCompactGBP(Number(v)) },
       },
     },
   };
@@ -224,6 +247,7 @@ export const CostBreakdownChart: React.FC<{
   baseCase: RunResult;
   showReal: boolean;
 }> = ({ baseCase, showReal }) => {
+  const ct = getChartTheme();
   const b = baseCase.breakdown;
   const d = baseCase.final.deflator;
   const val = (v: number) => Math.round(deflate(v, d, showReal));
@@ -265,7 +289,9 @@ export const CostBreakdownChart: React.FC<{
     plugins: {
       legend: { display: false },
       tooltip: {
-        backgroundColor: '#141923',
+        backgroundColor: ct.tooltipBg,
+        borderColor: ct.tooltipBorder,
+        borderWidth: ct.isDark ? 1 : 0,
         callbacks: {
           label: (ctx) => fmtGBP(Number(ctx.parsed.x)),
         },
@@ -273,12 +299,12 @@ export const CostBreakdownChart: React.FC<{
     },
     scales: {
       x: {
-        grid: { color: '#eceae2' },
-        ticks: { font: { size: 11 }, color: '#6c7686', callback: (v) => fmtCompactGBP(Number(v)) },
+        grid: { color: ct.grid },
+        ticks: { font: { size: 11 }, color: ct.muted, callback: (v) => fmtCompactGBP(Number(v)) },
       },
       y: {
         grid: { display: false },
-        ticks: { font: { family: FONT_FAMILY, size: 11.5 }, color: '#141923' },
+        ticks: { font: { family: FONT_FAMILY, size: 11.5 }, color: ct.text },
       },
     },
   };
@@ -353,7 +379,8 @@ export const CostBreakdownPieChart: React.FC<{
     },
   };
 
-  const isDark = typeof document !== 'undefined' && document.documentElement.dataset.theme === 'dark';
+  const ct = getChartTheme();
+  const isDark = ct.isDark;
 
   const data: ChartData<'doughnut'> = {
     labels: slices.map((s) => s.label),
@@ -361,7 +388,7 @@ export const CostBreakdownPieChart: React.FC<{
       {
         data: slices.map((s) => s.value),
         backgroundColor: slices.map((s) => s.color),
-        borderColor: isDark ? '#161b23' : '#ffffff',
+        borderColor: ct.surfaceBorder,
         borderWidth: 2,
         hoverOffset: 8,
       },
@@ -376,7 +403,9 @@ export const CostBreakdownPieChart: React.FC<{
     plugins: {
       legend: { display: false },
       tooltip: {
-        backgroundColor: '#141923',
+        backgroundColor: ct.tooltipBg,
+        borderColor: ct.tooltipBorder,
+        borderWidth: ct.isDark ? 1 : 0,
         padding: 10,
         callbacks: {
           label: (ctx) => {
@@ -407,6 +436,7 @@ export const HistoricalReturnsChart: React.FC<{
   startYear: number;
   endYear: number;
 }> = ({ startYear, endYear }) => {
+  const ct = getChartTheme();
   const points = UK_HISTORICAL_PRICES.filter((p) => p.yoyPct !== null);
   const labels = points.map((p) => String(p.year));
 
@@ -464,7 +494,9 @@ export const HistoricalReturnsChart: React.FC<{
     plugins: {
       legend: { display: false },
       tooltip: {
-        backgroundColor: '#141923',
+        backgroundColor: ct.tooltipBg,
+        borderColor: ct.tooltipBorder,
+        borderWidth: ct.isDark ? 1 : 0,
         callbacks: {
           title: (items) => {
             const idx = items[0]?.dataIndex ?? 0;
@@ -485,17 +517,17 @@ export const HistoricalReturnsChart: React.FC<{
         grid: { display: false },
         ticks: {
           font: { size: 10 },
-          color: '#6c7686',
+          color: ct.muted,
           maxRotation: 0,
           autoSkip: true,
           maxTicksLimit: 12,
         },
       },
       y: {
-        grid: { color: '#eceae2' },
+        grid: { color: ct.grid },
         ticks: {
           font: { size: 11 },
-          color: '#6c7686',
+          color: ct.muted,
           callback: (v) => `${v}%`,
         },
       },
@@ -509,6 +541,7 @@ export const HistoricalReturnsChart: React.FC<{
 export const OutcomeHistogramChart: React.FC<{
   histogram: HistogramBin[];
 }> = ({ histogram }) => {
+  const ct = getChartTheme();
   const data: ChartData<'bar'> = {
     labels: histogram.map((b) => b.label),
     datasets: [
@@ -527,7 +560,9 @@ export const OutcomeHistogramChart: React.FC<{
     plugins: {
       legend: { display: false },
       tooltip: {
-        backgroundColor: '#141923',
+        backgroundColor: ct.tooltipBg,
+        borderColor: ct.tooltipBorder,
+        borderWidth: ct.isDark ? 1 : 0,
         callbacks: {
           title: (items) => {
             const idx = items[0]?.dataIndex ?? 0;
@@ -541,11 +576,11 @@ export const OutcomeHistogramChart: React.FC<{
     scales: {
       x: {
         grid: { display: false },
-        ticks: { font: { size: 10 }, color: '#6c7686', maxRotation: 40, minRotation: 0 },
+        ticks: { font: { size: 10 }, color: ct.muted, maxRotation: 40, minRotation: 0 },
       },
       y: {
-        grid: { color: '#eceae2' },
-        ticks: { font: { size: 11 }, color: '#6c7686' },
+        grid: { color: ct.grid },
+        ticks: { font: { size: 11 }, color: ct.muted },
       },
     },
   };
@@ -558,6 +593,7 @@ export const LeaseRelativityChart: React.FC<{
   currentLeaseYears: number;
   endLeaseYears: number;
 }> = ({ currentLeaseYears, endLeaseYears }) => {
+  const ct = getChartTheme();
   const years = Array.from({ length: 101 }, (_, i) => 120 - i); // 120 down to 20
   const curve = years.map((y) => Number((getLeaseRelativity(y) * 100).toFixed(1)));
 
@@ -616,7 +652,9 @@ export const LeaseRelativityChart: React.FC<{
     plugins: {
       legend: { display: false },
       tooltip: {
-        backgroundColor: '#141923',
+        backgroundColor: ct.tooltipBg,
+        borderColor: ct.tooltipBorder,
+        borderWidth: ct.isDark ? 1 : 0,
         callbacks: {
           title: (items) => {
             const idx = items[0]?.dataIndex ?? 0;
@@ -632,13 +670,13 @@ export const LeaseRelativityChart: React.FC<{
     scales: {
       x: {
         grid: { display: false },
-        ticks: { font: { size: 10.5 }, color: '#6c7686', maxTicksLimit: 11 },
+        ticks: { font: { size: 10.5 }, color: ct.muted, maxTicksLimit: 11 },
       },
       y: {
         min: 20,
         max: 102,
-        grid: { color: '#eceae2' },
-        ticks: { font: { size: 11 }, color: '#6c7686', callback: (v) => `${v}%` },
+        grid: { color: ct.grid },
+        ticks: { font: { size: 11 }, color: ct.muted, callback: (v) => `${v}%` },
       },
     },
   };
@@ -673,6 +711,7 @@ export const LeaseExtensionTimingChart: React.FC<{
   professionalFees,
   isHouse,
 }) => {
+  const ct = getChartTheme();
   const scenarios = Array.from(
     new Set([Math.max(20, Math.round(currentLeaseYears)), 85, 82, 79, 75, 70, 60, 50])
   )
@@ -729,9 +768,11 @@ export const LeaseExtensionTimingChart: React.FC<{
     maintainAspectRatio: false,
     interaction: { mode: 'index', intersect: false },
     plugins: {
-      legend: { position: 'bottom', labels: { font: { family: FONT_FAMILY, size: 10.5 }, boxWidth: 11 } },
+      legend: { position: 'bottom', labels: { color: ct.muted, font: { family: FONT_FAMILY, size: 10.5 }, boxWidth: 11 } },
       tooltip: {
-        backgroundColor: '#141923',
+        backgroundColor: ct.tooltipBg,
+        borderColor: ct.tooltipBorder,
+        borderWidth: ct.isDark ? 1 : 0,
         callbacks: {
           label: (ctx) => `${ctx.dataset.label}: ${fmtGBP(Number(ctx.parsed.y))}`,
           footer: (items) => {
@@ -742,11 +783,11 @@ export const LeaseExtensionTimingChart: React.FC<{
       },
     },
     scales: {
-      x: { stacked: true, grid: { display: false }, ticks: { font: { size: 10.5 }, color: '#141923' } },
+      x: { stacked: true, grid: { display: false }, ticks: { font: { size: 10.5 }, color: ct.text } },
       y: {
         stacked: true,
-        grid: { color: '#eceae2' },
-        ticks: { font: { size: 11 }, color: '#6c7686', callback: (v) => fmtCompactGBP(Number(v)) },
+        grid: { color: ct.grid },
+        ticks: { font: { size: 11 }, color: ct.muted, callback: (v) => fmtCompactGBP(Number(v)) },
       },
     },
   };
