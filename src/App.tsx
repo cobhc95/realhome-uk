@@ -734,7 +734,7 @@ export default function App() {
           <section className="kpi-grid">
             <div className="kpi-card">
               <div className="kpi-label">
-                💳 Monthly Expenditure{' '}
+                💳 Monthly Expenditure{inputs.fixedPeriodYears > 0 ? ` (first ${inputs.fixedPeriodYears} yrs)` : ''}{' '}
                 <span className="mini-pill tabular" style={{ fontSize: 10, padding: '1px 6px' }}>
                   {billsShortTag}
                 </span>
