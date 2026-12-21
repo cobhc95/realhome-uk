@@ -841,77 +841,92 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
 
           <div style={{ display: 'flex', gap: 10, fontSize: 11, flexWrap: 'wrap', color: 'var(--ink-secondary)' }}>
-            <span><strong className="danger-text">+ Positive</strong> = Buying costs more</span>
-            <span><strong className="positive-text">− Negative</strong> = Renting costs more</span>
+            <span>Pick <strong>Buy +</strong> if buying costs more, or <strong>Rent +</strong> if renting costs more.</span>
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            {inputs.extraBuyingCosts.map((item) => (
-              <div
-                key={item.id}
-                className={`bill-row ${item.enabled ? 'enabled' : ''}`}
-                style={{ flexDirection: 'column', alignItems: 'stretch', gap: 4, padding: '6px 9px' }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                  <label className="bill-check">
-                    <input
-                      type="checkbox"
-                      checked={item.enabled}
-                      onChange={(e) => updateExtraBuying(item.id, { enabled: e.target.checked })}
-                    />
-                    <span>
-                      {item.emoji} {item.label}
-                    </span>
-                  </label>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <span
-                      style={{
-                        fontSize: 10,
-                        fontWeight: 700,
-                        color: !item.enabled
-                          ? 'var(--ink-muted)'
-                          : item.monthlyCost > 0
-                          ? 'var(--risk)'
-                          : item.monthlyCost < 0
-                          ? 'var(--buy)'
-                          : 'var(--ink-muted)',
-                      }}
-                    >
-                      {!item.enabled
-                        ? 'off'
-                        : item.monthlyCost > 0
-                        ? 'buy +'
-                        : item.monthlyCost < 0
-                        ? 'rent +'
-                        : 'even'}
-                    </span>
-                    <div style={{ width: 82 }}>
-                      <FreeNumberInput
-                        value={item.monthlyCost}
-                        onChange={(v) => updateExtraBuying(item.id, { monthlyCost: v, enabled: true })}
-                        prefix="£"
-                        min={-5000}
-                        max={5000}
-                        decimals={0}
-                        compact
+            {inputs.extraBuyingCosts.map((item) => {
+              const isRentSide = item.monthlyCost < 0;
+              const absVal = Math.abs(item.monthlyCost);
+              const setSigned = (val: number, rentSide: boolean) => {
+                const clean = Math.max(0, val);
+                updateExtraBuying(item.id, {
+                  monthlyCost: rentSide ? -clean : clean,
+                  enabled: clean > 0,
+                });
+              };
+              return (
+                <div
+                  key={item.id}
+                  className={`bill-row ${item.enabled && absVal > 0 ? 'enabled' : ''}`}
+                  style={{ flexDirection: 'column', alignItems: 'stretch', gap: 5, padding: '6px 9px' }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
+                    <label className="bill-check">
+                      <input
+                        type="checkbox"
+                        checked={item.enabled}
+                        onChange={(e) => updateExtraBuying(item.id, { enabled: e.target.checked })}
                       />
+                      <span>
+                        {item.emoji} {item.label}
+                      </span>
+                    </label>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <div className="segmented" style={{ padding: 2 }}>
+                        <button
+                          type="button"
+                          style={{
+                            fontSize: 10.5,
+                            padding: '2px 7px',
+                            color: !isRentSide && item.enabled && absVal > 0 ? 'var(--risk)' : undefined,
+                          }}
+                          className={!isRentSide ? 'active' : ''}
+                          onClick={() => setSigned(absVal, false)}
+                        >
+                          Buy +
+                        </button>
+                        <button
+                          type="button"
+                          style={{
+                            fontSize: 10.5,
+                            padding: '2px 7px',
+                            color: isRentSide && item.enabled && absVal > 0 ? 'var(--buy)' : undefined,
+                          }}
+                          className={isRentSide ? 'active' : ''}
+                          onClick={() => setSigned(absVal, true)}
+                        >
+                          Rent +
+                        </button>
+                      </div>
+                      <div style={{ width: 78 }}>
+                        <FreeNumberInput
+                          value={absVal}
+                          onChange={(v) => setSigned(v, isRentSide)}
+                          prefix="£"
+                          min={0}
+                          max={5000}
+                          decimals={0}
+                          compact
+                        />
+                      </div>
                     </div>
                   </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={300}
+                    step={10}
+                    value={Math.min(300, absVal)}
+                    onChange={(e) => setSigned(Number(e.target.value), isRentSide)}
+                    aria-label={`${item.label} extra monthly amount`}
+                  />
                 </div>
-                <input
-                  type="range"
-                  min={-300}
-                  max={300}
-                  step={10}
-                  value={Math.max(-300, Math.min(300, item.monthlyCost))}
-                  onChange={(e) => updateExtraBuying(item.id, { monthlyCost: Number(e.target.value), enabled: true })}
-                  aria-label={`${item.label} monthly difference`}
-                />
-              </div>
-            ))}
+              );
+            })}
           </div>
           <p className="field-hint">
-            Drag left (<strong>−</strong>) if renting costs more, or right (<strong>+</strong>) if buying costs more. Free-type any £/mo value to auto-enable.
+            All start at <strong>£0</strong>. Free-type or slide any positive £/mo value and pick whether it costs more to <strong>buy</strong> or <strong>rent</strong>.
           </p>
         </div>
       </section>
