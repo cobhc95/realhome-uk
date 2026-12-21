@@ -2180,3 +2180,26 @@ table.heatmap td {
   box-shadow: inset 0 0 0 1px var(--buy);
 }
 .growth-guide summary { color: var(--buy); cursor: pointer; }
+
+.loan-settings { display:grid; gap:8px; padding:10px; background:var(--surface-alt); border-radius:12px; font-size:12px; }
+.loan-settings > * { min-width:0; }
+.loan-settings strong, .loan-settings a, .finance-panel summary { color:var(--buy); }
+.loan-settings p, .finance-panel p { margin:0; color:var(--ink-secondary); line-height:1.5; }
+.finance-panel { font-size:13px; min-width:0; }
+.finance-panel .table-wrap { max-width:100%; overflow:auto; }
+.finance-panel .data-table { width:100%; }
+.finance-panel th[scope=row] { text-align:left; font-weight:500; text-transform:none; }
+.finance-panel tbody tr:nth-child(9), .finance-panel .payoff { background:var(--indigo-bg); font-weight:700; }
+.finance-panel .payoff { padding:10px; border-radius:8px; }
+.finance-panel summary { cursor:pointer; font-weight:700; }
+.finance-panel details > * + *, .finance-panel > * + *, .finance-panel > p { margin-top:10px; }
+.finance-panel button:disabled { opacity:.6; cursor:default; }
+
+@media (max-width: 620px) {
+  .finance-panel table.loan-grid { font-size:11px; table-layout:fixed; }
+  .finance-panel table.loan-grid :is(td,th) {
+    position:static; padding:8px 2px; white-space:normal; overflow-wrap:anywhere;
+  }
+  .finance-panel table.loan-grid :is(td,th):first-child { width:31%; }
+  .finance-panel .loan-grid button { font-size:10px; padding:5px; white-space:normal; }
+}

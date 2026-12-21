@@ -5,6 +5,10 @@ import type { CostBreakdown } from './calculator.ts';
 export function netCostLines(b: CostBreakdown) {
   return [
     { label: 'Mortgage interest', amount: b.mortgageInterest },
+    { label: 'Equity loan interest', amount: b.equityInterest },
+    { label: 'Equity repayment fees', amount: b.equityFees },
+    { label: 'Change in equity loan value', amount: b.equityAdjustment,
+      note: 'Repayments plus the remaining claim less the original advance, valued at each date.' },
     { label: 'Purchase tax', amount: b.upfrontTax },
     { label: 'Legal, survey, broker and move-in fees', amount: b.upfrontLegalSurveyMove },
     { label: 'Mortgage and remortgage fees', amount: b.mortgageFees },

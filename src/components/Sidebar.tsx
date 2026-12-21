@@ -16,7 +16,7 @@ import {
 } from '../engine/leasehold';
 import { BuyerType, UKNation, calculatePurchaseTax } from '../engine/taxes';
 import { customGrowthReturn } from '../engine/simulation';
-import { CalculatorInputs, InvestmentTaxMode, calcAnnualCapex, getNominalHouseGrowthPct, getNominalRentGrowthPct, realRatePct } from '../engine/calculator';
+import { CalculatorInputs, InvestmentTaxMode, calcAnnualCapex, financing, getNominalHouseGrowthPct, getNominalRentGrowthPct, realRatePct } from '../engine/calculator';
 import { fmtGBP, fmtPct } from '../utils/format';
 
 interface SidebarProps {
@@ -195,8 +195,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
     inputs.buyerType,
     inputs.nonResidentSurcharge
   );
-  const depositGBP = Math.round(inputs.propertyPrice * (inputs.depositPct / 100));
-  const loanGBP = Math.max(0, inputs.propertyPrice - depositGBP);
+  const plan = financing(inputs);
+  const depositGBP = Math.round(plan.deposit);
+  const loanGBP = Math.max(0, inputs.propertyPrice - plan.deposit - plan.principal);
+  const setDeposit = (pct: number) => onChange(plan.active
+    ? { schemeDepositPct: Math.min(99 - plan.share, Math.max(inputs.purchaseScheme === 'custom' ? 0 : 2.5, pct)) }
+    : { depositPct: pct });
   const annualCapex = calcAnnualCapex(inputs.capexItems);
   const activeWindowCagr = cagrBetweenYears(inputs.historicalStartYear, inputs.historicalEndYear);
   const isLeasehold = inputs.tenure !== 'freehold_house';
@@ -237,7 +241,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   };
 
   const activeOverlookedCount = [
-    inputs.enableMortgageFees && inputs.depositPct < 100,
+    inputs.enableMortgageFees && loanGBP > 0,
     inputs.enableInsurance,
     inputs.enableLeasehold,
     inputs.enableCapex,
@@ -321,17 +325,26 @@ export const Sidebar: React.FC<SidebarProps> = ({
               }
             />
 
+            <label className="field">
+              <span className="field-label">Purchase scheme</span>
+              <select className="select-input compact" value={inputs.purchaseScheme}
+                onChange={e => onChange({purchaseScheme: e.target.value as CalculatorInputs['purchaseScheme']})}>
+                <option value="standard">Standard purchase</option>
+                <option value="firstHome">Your First Home</option>
+                <option value="custom">Custom equity loan</option>
+              </select>
+            </label>
             <div className="field" style={{ gap: 3 }}>
               <div className="field-row">
-                <span className="field-label">Deposit (% or £)</span>
+                <span className="field-label">{plan.active ? 'Scheme deposit' : 'Deposit (% or £)'}</span>
                 <span className="tabular" style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>
                   Loan {fmtGBP(loanGBP)}
                 </span>
               </div>
               <div className="deck-grid-2">
                 <FreeNumberInput
-                  value={inputs.depositPct}
-                  onChange={(pct) => onChange({ depositPct: Math.max(0, Math.min(100, pct)) })}
+                  value={plan.depositPct}
+                  onChange={setDeposit}
                   suffix="%"
                   min={0}
                   max={100}
@@ -342,7 +355,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   value={depositGBP}
                   onChange={(gbp) => {
                     const pct = inputs.propertyPrice > 0 ? (gbp / inputs.propertyPrice) * 100 : 0;
-                    onChange({ depositPct: Math.max(0, Math.min(100, pct)) });
+                    setDeposit(pct);
                   }}
                   prefix="£"
                   min={0}
@@ -352,6 +365,44 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 />
               </div>
             </div>
+
+            {plan.active && <div className="loan-settings">
+              <strong>{fmtGBP(plan.principal)} equity loan · {fmtPct(plan.share, 2)}</strong>
+              {inputs.purchaseScheme === 'custom' ? <div className="deck-grid-2">
+                <NumField label="Equity share %" value={plan.share} onChange={customEquityPct => onChange({customEquityPct})} decimals={2}/>
+                <NumField label="Free years" value={plan.free} onChange={equityFreeYears => onChange({equityFreeYears})} decimals={0}/>
+                <NumField label="Next year %" value={plan.intro} onChange={equityIntroPct => onChange({equityIntroPct})} decimals={2}/>
+                <NumField label="Thereafter %" value={plan.ongoing} onChange={equityOngoingPct => onChange({equityOngoingPct})} decimals={2}/>
+              </div> : <>
+                <p>2.5% minimum deposit. Interest free for 5 years, then 1.5% in year 6 and 3% from year 7.</p>
+                <p>For qualifying first-time buyers of eligible new builds in England. Check <a href="https://www.gov.uk/government/publications/your-first-home/your-first-home" target="_blank" rel="noreferrer">rules and price caps</a>.</p>
+                {(inputs.nation !== 'england_ni' || inputs.buyerType !== 'ftb') && <strong className="danger-text">Your buyer or nation selection falls outside this scheme.</strong>}
+              </>}
+              <label className="field">Equity repayment
+                <select className="select-input compact" value={inputs.redemption}
+                  onChange={e => onChange({redemption:e.target.value as CalculatorInputs['redemption']})}>
+                  <option value="sale">At sale</option>
+                  <option value="cash">Use cash</option>
+                  <option value="invest">Invest, then repay</option>
+                  <option value="refinance">Remortgage</option>
+                </select>
+              </label>
+              {inputs.redemption !== 'sale' && <>
+                <div className="deck-grid-2">
+                  <NumField label="End of year" value={inputs.redemptionYear} onChange={redemptionYear => onChange({redemptionYear})} decimals={0}/>
+                  <NumField label="% of loan" value={inputs.redemptionPct} onChange={redemptionPct => onChange({redemptionPct})} decimals={2}/>
+                </div>
+                <div className="preset-row">{[5,10].map(y => <button key={y} type="button" className={'preset-pill '+(inputs.redemptionYear===y?'active':'')} onClick={()=>onChange({redemptionYear:y})}>Year {y}</button>)}</div>
+                {inputs.redemptionYear > inputs.horizonYears && <p>After your selected stay. The balance remains due at exit.</p>}
+                {inputs.redemption === 'refinance' && inputs.redemptionYear >= inputs.mortgageTermYears && <strong className="danger-text">No mortgage term left. Model uses cash instead.</strong>}
+              </>}
+              <NumField label="Fee per early repayment (£)" value={inputs.redemptionFee} onChange={redemptionFee => onChange({redemptionFee})} decimals={0}/>
+              <div className="deck-grid-2">
+                <NumField label="Standard deposit %" value={inputs.depositPct} onChange={depositPct => onChange({depositPct})} decimals={2}/>
+                <NumField label="Rate gap (pp)" value={inputs.schemeRateOffset} onChange={schemeRateOffset => onChange({schemeRateOffset})} decimals={2}/>
+              </div>
+              <p>Bank rates below apply to standard buying. The gap adjusts both for the scheme. Enter −0.5 for half a point less. Rates cannot fall below zero.</p>
+            </div>}
 
             <div className="deck-grid-5">
               <div className="field">
@@ -786,7 +837,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             >
               <span className="option-tile-label">🚚 Moving &amp; Costs</span>
               <strong className="option-tile-val tabular">
-                {fmtGBP(inputs.buyingConveyancing + inputs.surveyCost + inputs.removalsBuyCost + (inputs.depositPct < 100 ? inputs.brokerFee : 0))}
+                {fmtGBP(inputs.buyingConveyancing + inputs.surveyCost + inputs.removalsBuyCost + (loanGBP > 0 ? inputs.brokerFee : 0))}
               </strong>
               <span className="option-tile-sub tabular">
                 {inputs.includeSellingCosts
@@ -1115,7 +1166,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       style={{ fontSize: 12, padding: '6px 12px' }}
                       onClick={() => setMovingTab('buying')}
                     >
-                      🏠 Cost of Buying ({fmtGBP(inputs.buyingConveyancing + inputs.surveyCost + inputs.removalsBuyCost + (inputs.depositPct < 100 ? inputs.brokerFee : 0))})
+                      🏠 Cost of Buying ({fmtGBP(inputs.buyingConveyancing + inputs.surveyCost + inputs.removalsBuyCost + (loanGBP > 0 ? inputs.brokerFee : 0))})
                     </button>
 
                     {inputs.includeSellingCosts ? (
@@ -1171,7 +1222,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         decimals={0}
                       />
                       <div className="info-banner tabular">
-                        <strong>Total one-off buying cost: {fmtGBP(inputs.buyingConveyancing + inputs.surveyCost + inputs.removalsBuyCost + (inputs.depositPct < 100 ? inputs.brokerFee : 0))}</strong>
+                        <strong>Total one-off buying cost: {fmtGBP(inputs.buyingConveyancing + inputs.surveyCost + inputs.removalsBuyCost + (loanGBP > 0 ? inputs.brokerFee : 0))}</strong>
                         {!inputs.includeSellingCosts && (
                           <div style={{ marginTop: 4, fontSize: 11.5, color: 'var(--ink-secondary)' }}>
                             No selling event added — estate agent &amp; exit legal fees are <strong>£0</strong> unless you click <strong>+ Add Selling Event</strong> above.

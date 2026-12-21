@@ -252,6 +252,7 @@ export const CostBreakdownChart: React.FC<{
   const val = (v: number) => Math.round(v);
 
   const items: Array<{ label: string; value: number; color: string }> = [
+    { label: 'Equity loan interest and fees', value: val(b.equityInterest + b.equityFees), color: '#8b5cf6' },
     { label: 'Mortgage Interest', value: val(b.mortgageInterest), color: '#0f766e' },
     { label: 'Forgone Investment Return', value: val(b.totalOpportunityCost), color: '#4338ca' },
     { label: 'Routine Maintenance', value: val(b.maintenance), color: '#0284c7' },
@@ -324,6 +325,7 @@ export function buildCostPieSlices(baseCase: RunResult, showReal: boolean): PieS
   const val = (v: number) => Math.max(0, v);
 
   return [
+    { label: 'Equity loan interest and fees', value: val(b.equityInterest + b.equityFees), color: '#8b5cf6' },
     { label: '🏦 Mortgage Interest', value: val(b.mortgageInterest), color: '#0f766e' },
     { label: '💸 Opportunity Cost (Forgone Return)', value: val(b.totalOpportunityCost), color: '#4338ca' },
     { label: '🔧 Routine Maintenance', value: val(b.maintenance), color: '#0284c7' },

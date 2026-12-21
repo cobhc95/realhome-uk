@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Calculator } from 'lucide-react';
-import { getNominalRentGrowthPct, realRatePct, runProjection, type RunResult } from '../engine/calculator';
+import { financing, getNominalRentGrowthPct, realRatePct, runProjection, type RunResult } from '../engine/calculator';
 import { compareNetCosts } from '../engine/netCost';
 import { fmtGBP, fmtPct } from '../utils/format';
 import type { SavedProperty } from './PropertyComparePanel';
@@ -44,6 +44,7 @@ export function NetCostBreakdown({ activeIndex, grossTotal, properties, results 
   const maxBar = Math.max(1, ...rows.map(row => Math.abs(other ? row.difference : row.amount)));
   const otherLabel = trial ? fmtGBP(trialPrice) : properties[alternativeIndex]?.label;
   const adjustments = [
+    { label: 'change in equity loan', value: b.equityAdjustment },
     { label: 'investment credit', value: Math.min(0, b.totalOpportunityCost) },
     { label: b.houseAppreciation >= 0 ? 'home appreciation' : 'home depreciation', value: -b.houseAppreciation },
     { label: 'mortgage principal adjustment', value: -b.mortgageInflationBenefit },
@@ -82,7 +83,7 @@ export function NetCostBreakdown({ activeIndex, grossTotal, properties, results 
       </div>
       {trial && <p className="chart-sub net-trial">
         {price && !valid ? 'Enter a whole price between £10,000 and £25,000,000.' :
-          `Only the price changes. The ${fmtPct(inputs.depositPct, 2)} deposit rate, ${fmtGBP(inputs.monthlyRent)}/mo starting rent and other settings stay fixed. Your saved property stays unchanged.`}
+          `Only the price changes. The ${fmtPct(financing(inputs).depositPct, 2)} deposit rate, ${fmtGBP(inputs.monthlyRent)}/mo starting rent and other settings stay fixed. Your saved property stays unchanged.`}
       </p>}
 
       <div className="net-summary tabular" aria-live="polite">
@@ -130,11 +131,15 @@ export function NetCostBreakdown({ activeIndex, grossTotal, properties, results 
             </div>
             <div>
               {b.debtDrawn > 0 && <>
-                <h4>How the loan is counted</h4>
+                <h4>How the bank loan is counted</h4>
                 <p>{money(b.principalRepaid)} principal repaid + {money(b.exitDebt)} still owed − {money(b.debtDrawn)} borrowed
                   {inputs.addProductFeeToLoan && b.mortgageFees > 0 ? ' (including financed fees)' : ''} = <b>{money(-b.mortgageInflationBenefit, true)}</b>.</p>
                 <p>Interest after the principal adjustment averages <b>{money(borrowingCost / months)}/mo</b>.
                   The cash calculation already includes principal, so it needs no separate adjustment.</p>
+              </>}
+              {base.standard && <>
+                <h4>Equity loan</h4>
+                <p>{money(b.equityPaid)} repaid + {money(b.equityOutstanding)} remaining − {money(financing(inputs).principal)} advanced = {money(b.equityAdjustment, true)}. Bank borrowing includes any refinanced amount.</p>
               </>}
               <h4>How rent is counted</h4>
               <p>Rent starts at {fmtGBP(inputs.monthlyRent)}/mo and changes by {fmtPct(rentRise, 2)} each year.

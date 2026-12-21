@@ -37,6 +37,7 @@ import {
 } from './engine/leasehold';
 import { computeSensitivityMatrix, runMonteCarloSimulation, SimulationSummary } from './engine/simulation';
 import { Sidebar } from './components/Sidebar';
+import { FinanceComparison } from './components/FinanceComparison';
 import { NetCostBreakdown } from './components/NetCostBreakdown';
 import { PropertyComparePanel, SavedProperty } from './components/PropertyComparePanel';
 import {
@@ -555,6 +556,7 @@ export default function App() {
       'Year',
       'House Value',
       'Mortgage Balance',
+      ...(sim.baseCase.standard ? ['Equity remaining', 'Cumulative equity interest', 'Cumulative equity paid', 'Cumulative equity fees', 'Standard wealth', 'Standard investments', 'Cash for payoff (nominal)', 'Fund used (nominal)', 'Refinanced (nominal)'] : []),
       'Mortgage Rate %',
       'Cumulative Interest',
       'Cumulative Maintenance',
@@ -576,6 +578,9 @@ export default function App() {
         s.year,
         df(s.houseValue),
         df(s.mortgageBalance),
+        ...(sim.baseCase.standard ? [df(s.equityLoan), Math.round(f.cumulativeEquityInterest), Math.round(f.cumulativeEquityPaid),
+          Math.round(f.cumulativeEquityFees), df(s.standardWealth), df(s.standardInvestments), Math.round(s.equityCashYear),
+          Math.round(s.fundUsedYear), Math.round(s.equityRefinancedYear)] : []),
         s.mortgageRatePct.toFixed(2),
         Math.round(f.cumulativeInterest),
         Math.round(f.cumulativeMaintenance),
@@ -896,6 +901,7 @@ export default function App() {
             </div>
           )}
 
+          {sim.baseCase.standard && <FinanceComparison inputs={inputs} sim={sim} onChange={updateInputs} />}
           {activeTab === 'compare' ? (
             <section className="tabs-card" key={`compare-top-${darkTheme ? 'dark' : 'light'}`}>
               <PropertyComparePanel
@@ -930,7 +936,7 @@ export default function App() {
                   )}
                 </h2>
                 <p className="verdict-sub">
-                  Both sides start with the same budget. Buying needs {fmtGBP(sim.baseCase.upfrontCashBuyer)} upfront and renting needs {fmtGBP(inputs.renterMovingCost)}. The cheaper side invests the difference upfront and each month in{' '}
+                  {sim.baseCase.standard ? 'The headline compares the selected equity loan with renting. All three options use the same budget.' : 'Both sides start with the same budget.'} Buying needs {fmtGBP(sim.baseCase.upfrontCashBuyer)} upfront and renting needs {fmtGBP(inputs.renterMovingCost)}. Each option invests unused cash upfront and each month in{' '}
                   <strong>
                     {inputs.opportunityMode === 'savings'
                       ? 'a savings account'
@@ -985,6 +991,9 @@ export default function App() {
                     <span>− Loan still owed to bank:</span>
                     <strong className="danger-text">−{fmtCompactGBP(deflate(sim.worstCase.final.mortgageBalance, dWorst, showReal))}</strong>
                   </div>
+                  {sim.worstCase.final.equityLoan > 0 && <div className="scenario-compare-row">
+                    <span>− Equity loan</span><strong className="danger-text">−{fmtCompactGBP(deflate(sim.worstCase.final.equityLoan, dWorst, showReal))}</strong>
+                  </div>}
                   {sim.worstCase.final.buyerSidePortfolioNet > 0.5 && (
                     <div className="scenario-compare-row">
                       <span>+ Invested surplus:</span>
@@ -1031,6 +1040,9 @@ export default function App() {
                     <span>− Loan still owed to bank:</span>
                     <strong className="danger-text">−{fmtCompactGBP(deflate(sim.baseCase.final.mortgageBalance, dBase, showReal))}</strong>
                   </div>
+                  {sim.baseCase.final.equityLoan > 0 && <div className="scenario-compare-row">
+                    <span>− Equity loan</span><strong className="danger-text">−{fmtCompactGBP(deflate(sim.baseCase.final.equityLoan, dBase, showReal))}</strong>
+                  </div>}
                   {sim.baseCase.final.buyerSidePortfolioNet > 0.5 && (
                     <div className="scenario-compare-row">
                       <span>+ Invested surplus:</span>
@@ -1077,6 +1089,9 @@ export default function App() {
                     <span>− Loan still owed to bank:</span>
                     <strong className="danger-text">−{fmtCompactGBP(deflate(sim.bestCase.final.mortgageBalance, dBest, showReal))}</strong>
                   </div>
+                  {sim.bestCase.final.equityLoan > 0 && <div className="scenario-compare-row">
+                    <span>− Equity loan</span><strong className="danger-text">−{fmtCompactGBP(deflate(sim.bestCase.final.equityLoan, dBest, showReal))}</strong>
+                  </div>}
                   {sim.bestCase.final.buyerSidePortfolioNet > 0.5 && (
                     <div className="scenario-compare-row">
                       <span>+ Invested surplus:</span>
@@ -1287,6 +1302,8 @@ export default function App() {
                           <span>🏦 Mortgage (P&amp;I)</span>
                           <span>{fmtGBP(yr1MortgageMo * p.share)}/mo</span>
                         </div>
+                        {(first.equityInterestYear + first.equityCashYear + first.fundUsedYear + first.redemptionFeeYear) > 0 &&
+                          <div className="partner-line"><span>Equity loan payments</span><span>{fmtGBP((first.equityInterestYear + first.equityCashYear + first.fundUsedYear + first.redemptionFeeYear) * p.share / 12)}/mo</span></div>}
                         {yr1MaintMo > 0 && (
                           <div className="partner-line">
                             <span>🔧 Routine Maintenance</span>
@@ -1602,6 +1619,7 @@ export default function App() {
                             <td>Mortgage Interest Paid</td>
                             <td>{fmtGBP(b.mortgageInterest)}</td>
                           </tr>
+                          {sim.baseCase.standard && <tr><td>Equity loan interest and fees</td><td>{fmtGBP(b.equityInterest + b.equityFees)}</td></tr>}
                           <tr>
                             <td>Routine Maintenance</td>
                             <td>{fmtGBP(b.maintenance)}</td>
@@ -1638,6 +1656,7 @@ export default function App() {
                             <td>Home value change (gain reduces cost)</td>
                             <td>{fmtGBP(-b.houseAppreciation, true)}</td>
                           </tr>
+                          {sim.baseCase.standard && <tr><td>Change in equity loan value</td><td>{fmtGBP(b.equityAdjustment,true)}</td></tr>}
                           {b.debtDrawn > 0 && (
                             <tr>
                               <td>Mortgage principal adjustment {showReal ? '(purchasing power)' : '(none in nominal £)'}</td>
@@ -2031,6 +2050,7 @@ export default function App() {
                         <th>Year</th>
                         <th>Home Value</th>
                         <th>Mortgage</th>
+                        {sim.baseCase.standard && <><th>Equity owed</th><th>Cum. equity interest + fees</th><th>Cum. equity repaid</th><th>Standard wealth</th></>}
                         <th>Rate</th>
                         <th>Cum. Interest</th>
                         <th>Maint. + 5 Overlooked</th>
@@ -2059,6 +2079,7 @@ export default function App() {
                             </td>
                             <td>{df(s.houseValue)}</td>
                             <td>{df(s.mortgageBalance)}</td>
+                            {sim.baseCase.standard && <><td>{df(s.equityLoan)}</td><td>{fmtGBP(f.cumulativeEquityInterest + f.cumulativeEquityFees)}</td><td>{fmtGBP(f.cumulativeEquityPaid)}</td><td>{df(s.standardWealth)}</td></>}
                             <td>{s.mortgageRatePct.toFixed(2)}%</td>
                             <td>{fmtGBP(f.cumulativeInterest)}</td>
                             <td>{fmtGBP(f.cumulativeMaintenance + f.cumulativeOverlookedFees)}</td>

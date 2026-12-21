@@ -17,6 +17,17 @@ export type OpportunityPresetMode = 'savings' | 'stocks' | 'custom';
 export type HouseGrowthMode = 'real' | 'nominal';
 
 export interface CalculatorInputs {
+  purchaseScheme: 'standard' | 'firstHome' | 'custom';
+  schemeDepositPct: number;
+  customEquityPct: number;
+  equityFreeYears: number;
+  equityIntroPct: number;
+  equityOngoingPct: number;
+  redemption: 'sale' | 'cash' | 'invest' | 'refinance';
+  redemptionYear: number;
+  redemptionPct: number;
+  redemptionFee: number;
+  schemeRateOffset: number;
   // Property & Mortgage
   propertyPrice: number;
   tenure: TenureType;
@@ -120,7 +131,18 @@ export interface CalculatorInputs {
   extraBuyingCosts: HouseholdBillItem[];
 }
 
-export interface YearlySnapshot {
+export interface YearlySnapshot extends AccumulatedFlows {
+  equityLoan: number;
+  equityInterestYear: number;
+  equityPaidYear: number;
+  equityCashYear: number;
+  equityRefinancedYear: number;
+  fundUsedYear: number;
+  redemptionFeeYear: number;
+  standardWealth: number;
+  standardInvestments: number;
+  bankPaymentsYear: number;
+  standardPaymentsYear: number;
   year: number;
   deflator: number;
   houseValue: number;
@@ -159,6 +181,9 @@ export interface YearlySnapshot {
 }
 
 interface AccumulatedFlows {
+  cumulativeEquityInterest: number;
+  cumulativeEquityFees: number;
+  cumulativeEquityPaid: number;
   cumulativeInterest: number;
   cumulativeMaintenance: number;
   cumulativeOverlookedFees: number;
@@ -168,6 +193,11 @@ interface AccumulatedFlows {
 }
 
 export interface CostBreakdown {
+  equityInterest: number;
+  equityFees: number;
+  equityAdjustment: number;
+  equityPaid: number;
+  equityOutstanding: number;
   // Direct cash method, independent of the interest / principal presentation below.
   buyerCashPaid: number; // upfront plus monthly housing outlays, before sale
   exitEquity: number; // market value less exit costs and debt
@@ -202,6 +232,16 @@ export interface CostBreakdown {
 }
 
 export interface RunResult {
+  standard?: {
+    upfront: number;
+    monthlyMortgage: number;
+    interest: number;
+    realInterest: number;
+    yearOneCash: number;
+    mortgageBalance: number;
+    everNegativeEquity: boolean;
+    breakEvenYear: number | null;
+  };
   snapshots: YearlySnapshot[];
   final: YearlySnapshot;
   breakdown: CostBreakdown;
@@ -295,10 +335,38 @@ export function getMoveYears(horizonYears: number, futureMovesCount: number): Se
  * - At purchase the cheaper side invests the difference in day-one expenses.
  * - Every month, whichever party pays LESS cash invests the exact difference in the market.
  */
+export function financing(v: CalculatorInputs) {
+  const active = v.purchaseScheme !== 'standard';
+  const custom = v.purchaseScheme === 'custom';
+  const share = !active ? 0 : custom ? v.customEquityPct : 20;
+  const depositPct = active ? Math.min(99 - share, Math.max(custom ? 0 : 2.5, v.schemeDepositPct)) : v.depositPct;
+  return {
+    active, share, depositPct,
+    deposit: v.propertyPrice * (depositPct / 100),
+    principal: v.propertyPrice * (share / 100),
+    free: custom ? v.equityFreeYears : 5,
+    intro: custom ? v.equityIntroPct : 1.5,
+    ongoing: custom ? v.equityOngoingPct : 3,
+    offset: active ? v.schemeRateOffset : 0,
+  };
+}
+
 export function runProjection(
+  inputs: CalculatorInputs, annualHouseGrowthSeqPct: number[], annualInvReturnSeqPct?: number[]
+): RunResult {
+  if (!financing(inputs).active) return project(inputs, annualHouseGrowthSeqPct, annualInvReturnSeqPct);
+  // Generate the conventional bank payments on this exact path before matching budgets.
+  const cash: number[] = [];
+  const bank = project({ ...inputs, purchaseScheme: 'standard' }, annualHouseGrowthSeqPct, annualInvReturnSeqPct, cash);
+  return project(inputs, annualHouseGrowthSeqPct, annualInvReturnSeqPct, cash, bank);
+}
+
+function project(
   inputs: CalculatorInputs,
   annualHouseGrowthSeqPct: number[],
-  annualInvReturnSeqPct?: number[]
+  annualInvReturnSeqPct?: number[],
+  standardCash?: number[],
+  bank?: RunResult,
 ): RunResult {
   const H = Math.max(1, Math.min(40, Math.round(inputs.horizonYears)));
   const totalMonths = H * 12;
@@ -310,8 +378,12 @@ export function runProjection(
 
   // Savings use an after-tax cash yield. CGT applies to investment disposals only.
   const taxMode = inputs.opportunityMode === 'savings' ? 'isa' : inputs.investmentTaxMode;
-  const deposit = inputs.propertyPrice * (inputs.depositPct / 100);
-  const rawLoan = Math.max(0, inputs.propertyPrice - deposit);
+  const plan = financing(inputs);
+  const { deposit } = plan;
+  let share = plan.share / 100;
+  const rawLoan = Math.max(0, inputs.propertyPrice - deposit - plan.principal);
+  const initialRate = Math.max(0, inputs.initialRatePct + plan.offset);
+  const laterRate = Math.max(0, inputs.followOnRatePct + plan.offset);
   const initialTax = calculatePurchaseTax(
     inputs.propertyPrice,
     inputs.nation,
@@ -332,8 +404,14 @@ export function runProjection(
 
   // Match day-one budgets even when renting has the larger upfront expense.
   const upfrontDiff = upfrontCashBuyer - inputs.renterMovingCost;
-  let renterPortfolio = Math.max(0, upfrontDiff);
-  let buyerSidePortfolio = Math.max(0, -upfrontDiff);
+  const startingBudget = Math.max(upfrontCashBuyer, inputs.renterMovingCost, bank?.upfrontCashBuyer ?? 0);
+  let standardPortfolio = bank ? startingBudget - bank.upfrontCashBuyer : 0;
+  let standardBasis = standardPortfolio;
+  let renterPortfolio = startingBudget - inputs.renterMovingCost;
+  let buyerSidePortfolio = startingBudget - upfrontCashBuyer;
+  let buyerBasis = buyerSidePortfolio;
+  let realisedTax = 0;
+  let realisedTaxReal = 0;
   let depositUpfrontShadow = upfrontDiff;
   const extras = monthlyExtras(inputs);
 
@@ -353,6 +431,7 @@ export function runProjection(
   let groundRentActive = isLeasehold && inputs.groundRentMode !== 'peppercorn';
 
   const newLedger = () => ({
+    equityInterest: 0, equityFees: 0, equityPaid: 0,
     buyerCashPaid: upfrontCashBuyer, debtDrawn: rawLoan + feeAddedToLoan,
     interest: 0, principal: 0, maintenance: 0, mortgageFees: initialProductFee,
     insurance: 0, service: 0, groundRent: 0, extension: 0, capex: 0, buyingExtras: 0,
@@ -363,6 +442,8 @@ export function runProjection(
   const real = newLedger();
   type Ledger = typeof nominal;
   const flows = (v: Ledger): AccumulatedFlows => ({
+    cumulativeEquityInterest: v.equityInterest, cumulativeEquityFees: v.equityFees,
+    cumulativeEquityPaid: v.equityPaid,
     cumulativeInterest: v.interest,
     cumulativeMaintenance: v.maintenance,
     cumulativeOverlookedFees: v.mortgageFees + v.insurance + v.service + v.groundRent +
@@ -372,11 +453,11 @@ export function runProjection(
     cumulativeRenterMoving: v.renterMoving,
   });
   const initialMonthlyMortgage = calcMonthlyPayment(mortgageBalance,
-    fixedMonths ? inputs.initialRatePct : inputs.followOnRatePct, mortgageMonths);
+    fixedMonths ? initialRate : laterRate, mortgageMonths);
   let followOnMonthlyMortgage = 0;
 
   const snapshots: YearlySnapshot[] = [];
-  let everNegativeEquity = mortgageBalance > houseValue + 1e-6;
+  let everNegativeEquity = mortgageBalance > houseValue * (1 - share) + 1e-6;
 
   const remortgageMonthsInterval = Math.max(12, Math.round(inputs.remortgageEveryYears * 12));
 
@@ -406,6 +487,9 @@ export function runProjection(
     const capexThisMonth = inputs.enableCapex ? (annualCapexBase * inflFactor) / 12 : 0;
     const buyerExtraThisMonth = extras.buy * inflFactor;
     const renterExtraThisMonth = extras.rent * inflFactor;
+    let bankPaymentsYear = 0;
+    let equityInterestYear = 0, equityPaidYear = 0, equityCashYear = 0;
+    let equityRefinancedYear = 0, fundUsedYear = 0, redemptionFeeYear = 0;
     let realBuyerAnnualOutflow = 0;
     let realRenterAnnualOutflow = 0;
     let buyerAnnualOutflow = 0;
@@ -476,12 +560,13 @@ export function runProjection(
         : virtualFreeholdValue;
 
       // Grow portfolios monthly before adding this month's surplus
+      standardPortfolio *= 1 + monthlyInvRate;
       renterPortfolio *= 1 + monthlyInvRate;
       buyerSidePortfolio *= 1 + monthlyInvRate;
       depositUpfrontShadow *= 1 + monthlyInvRate;
 
       // Mortgage rate switch after fixed period
-      currentRatePct = mortgageBalance === 0 ? 0 : m <= fixedMonths ? inputs.initialRatePct : inputs.followOnRatePct;
+      currentRatePct = mortgageBalance === 0 ? 0 : m <= fixedMonths ? initialRate : laterRate;
 
       // Check remortgage product fee renewal
       let mortgageFeeThisMonth = 0;
@@ -497,7 +582,7 @@ export function runProjection(
         renewalFee = scaledFee;
         if (inputs.addProductFeeToLoan) {
           mortgageBalance += scaledFee;
-          if (mortgageBalance > openingValue + 1e-6) everNegativeEquity = true;
+          if (mortgageBalance > openingValue * (1 - share) + 1e-6) everNegativeEquity = true;
         } else {
           mortgageFeeThisMonth = scaledFee;
         }
@@ -519,7 +604,7 @@ export function runProjection(
         monthlyPayment = interestThisMonth + principalThisMonth;
       }
 
-      if (mortgageBalance > houseValue + 1e-6) everNegativeEquity = true;
+      if (mortgageBalance > houseValue * (1 - share) + 1e-6) everNegativeEquity = true;
 
       // Maintenance
       const maintThisMonth =
@@ -549,7 +634,37 @@ export function runProjection(
         moveCostRenterThisMonth = inputs.renterMovingCost * moveInflation;
       }
 
+      // Interest uses outstanding original principal. The payoff tracks today's valuation.
+      const chargeRate = yr <= plan.free ? 0 : yr === plan.free + 1 ? plan.intro : plan.ongoing;
+      const equityInterest = inputs.propertyPrice * share * chargeRate / 1200;
+      bankPaymentsYear += monthlyPayment;
+      equityInterestYear += equityInterest;
+      const scheduled = inputs.redemption !== 'sale' && yr === inputs.redemptionYear;
+      let payoff = 0, refinance = 0, withdrawn = 0, fee = 0;
+      if (share > 0 && mInYr === 12 && (scheduled || isMoveYear)) {
+        const fraction = isMoveYear ? 1 : inputs.redemptionPct / 100;
+        payoff = houseValue * share * fraction;
+        share *= 1 - fraction;
+        fee = inputs.redemptionFee;
+        if (!isMoveYear && inputs.redemption === 'refinance' && m < mortgageMonths) {
+          refinance = payoff;
+          mortgageBalance += refinance;
+        } else if (!isMoveYear && inputs.redemption === 'invest' && payoff > 0) {
+          // Liquidate the investment pot, pay CGT once and reinvest any surplus.
+          const sale = applyInvestmentCgt(buyerSidePortfolio, buyerBasis, taxMode);
+          realisedTax += sale.taxDrag;
+          realisedTaxReal += sale.taxDrag * discount;
+          withdrawn = Math.min(payoff, sale.net);
+          buyerBasis = buyerSidePortfolio = sale.net - withdrawn;
+        }
+        equityPaidYear = payoff;
+        equityRefinancedYear = refinance;
+        fundUsedYear = withdrawn;
+        equityCashYear = payoff - refinance - withdrawn;
+        redemptionFeeYear = fee;
+      }
       const buyerOutflow =
+        equityInterest + fee + payoff - refinance +
         monthlyPayment +
         maintThisMonth +
         insuranceThisMonth +
@@ -566,9 +681,16 @@ export function runProjection(
       buyerAnnualOutflow += buyerOutflow;
       renterAnnualOutflow += renterOutflow;
 
-      const monthlyDiff = buyerOutflow - renterOutflow;
-      const renterDeposit = Math.max(0, monthlyDiff);
-      const buyerDeposit = Math.max(0, -monthlyDiff);
+      if (standardCash && !bank) standardCash.push(buyerOutflow);
+      const normalSpend = bank ? standardCash![m - 1] : 0;
+      const budget = Math.max(buyerOutflow - withdrawn, renterOutflow, normalSpend);
+      const renterDeposit = budget - renterOutflow;
+      const buyerDeposit = budget - (buyerOutflow - withdrawn);
+      if (bank) {
+        standardPortfolio += budget - normalSpend;
+        standardBasis += budget - normalSpend;
+      }
+      buyerBasis += buyerDeposit;
       renterPortfolio += renterDeposit;
       buyerSidePortfolio += buyerDeposit;
 
@@ -580,6 +702,11 @@ export function runProjection(
         v.principal += principalThisMonth * scale;
         v.maintenance += maintThisMonth * scale;
         v.buyerCashPaid += buyerOutflow * scale;
+        v.equityInterest += equityInterest * scale;
+        v.equityFees += fee * scale;
+        v.equityPaid += payoff * scale;
+        v.debtDrawn += refinance * scale;
+        v.buyerContributions -= withdrawn * scale;
         // Financed fees enter the opening balance before interest accrues.
         // Cash fees are part of the month-end spending and investment comparison.
         if (inputs.addProductFeeToLoan && renewalFee) {
@@ -611,16 +738,22 @@ export function runProjection(
       : 0;
 
     const renterAfterTax = applyInvestmentCgt(renterPortfolio, nominal.renterContributions, taxMode);
-    const buyerAfterTax = applyInvestmentCgt(buyerSidePortfolio, nominal.buyerContributions, taxMode);
+    const buyerAfterTax = applyInvestmentCgt(buyerSidePortfolio, buyerBasis, taxMode);
 
-    const buyerNetWealth = houseValue - exitSellingCosts - mortgageBalance + buyerAfterTax.net;
+    const equityLoan = houseValue * share;
+    const standardInvestments = applyInvestmentCgt(standardPortfolio, standardBasis, taxMode).net;
+    const standardWealth = bank ? houseValue - exitSellingCosts - bank.snapshots[yr - 1].mortgageBalance + standardInvestments : 0;
+    const buyerNetWealth = houseValue - exitSellingCosts - mortgageBalance - equityLoan + buyerAfterTax.net;
     const renterNetWealth = renterAfterTax.net;
 
     const cash = flows(nominal);
-    const netCashCostOwning = nominal.buyerCashPaid - (houseValue - exitSellingCosts - mortgageBalance);
+    const netCashCostOwning = nominal.buyerCashPaid - (houseValue - exitSellingCosts - mortgageBalance - equityLoan);
     const netCashCostRenting = nominal.rent + nominal.renterMoving;
 
     snapshots.push({
+      bankPaymentsYear, standardPaymentsYear: bank?.snapshots[yr - 1].bankPaymentsYear ?? 0,
+      equityLoan, equityInterestYear, equityPaidYear, equityCashYear, equityRefinancedYear, fundUsedYear,
+      redemptionFeeYear, standardInvestments, standardWealth,
       year: yr,
       deflator: inflFactorEnd,
       houseValue,
@@ -650,13 +783,13 @@ export function runProjection(
       netCashCostOwning,
       netCashCostRenting,
       isMoveYear,
-      negativeEquity: mortgageBalance > houseValue + 1e-6,
+      negativeEquity: mortgageBalance > houseValue * (1 - share) + 1e-6,
     });
   }
 
   const final = snapshots[snapshots.length - 1];
   const renterTaxFinal = applyInvestmentCgt(renterPortfolio, nominal.renterContributions, taxMode);
-  const buyerTaxFinal = applyInvestmentCgt(buyerSidePortfolio, nominal.buyerContributions, taxMode);
+  const buyerTaxFinal = applyInvestmentCgt(buyerSidePortfolio, buyerBasis, taxMode);
 
   // Break-even year: sustained crossing where Buying beats Renting and stays ahead to exit
   let breakEvenYear: number | null = null;
@@ -676,17 +809,20 @@ export function runProjection(
     const totals = flows(v);
     const exitSellingCosts = final.exitSellingCosts / deflator;
     const totalCashOutflowExclPrincipal = totals.cumulativeMoveAndTaxCosts + totals.cumulativeOverlookedFees +
-      v.interest + v.maintenance + exitSellingCosts;
+      v.interest + v.maintenance + exitSellingCosts + v.equityInterest + v.equityFees;
     const totalOpportunityCost = (renterTaxFinal.net - buyerTaxFinal.net) / deflator -
       (v.renterContributions - v.buyerContributions);
     const shadow = applyInvestmentCgt(Math.abs(depositUpfrontShadow), Math.abs(upfrontDiff), taxMode);
     const upfrontGain = Math.sign(upfrontDiff) * shadow.net / deflator - upfrontDiff;
     const exitDebt = mortgageBalance / deflator;
-    const exitEquity = final.houseValue / deflator - exitSellingCosts - exitDebt;
+    const equityOutstanding = final.equityLoan / deflator;
+    const exitEquity = final.houseValue / deflator - exitSellingCosts - exitDebt - equityOutstanding;
     // The balancing term belongs only in the itemised breakdown. It is never
     // deposited into a portfolio or subtracted from the cash-based result.
     const debtAdjustment = v.debtDrawn - v.principal - exitDebt;
     return {
+      equityInterest: v.equityInterest, equityFees: v.equityFees, equityPaid: v.equityPaid, equityOutstanding,
+      equityAdjustment: v.equityPaid + equityOutstanding - plan.principal,
       upfrontTax: initialTax.total, upfrontLegalSurveyMove,
       mortgageInterest: v.interest, maintenance: v.maintenance, mortgageFees: v.mortgageFees,
       buildingsInsurance: v.insurance, leaseholdCharges: v.service, groundRent: v.groundRent,
@@ -701,7 +837,7 @@ export function runProjection(
       opportunityCostDepositAndUpfront: upfrontGain,
       opportunityCostMonthlyDiff: totalOpportunityCost - upfrontGain,
       totalOpportunityCost, totalRentPaid: v.rent, totalRenterMoving: v.renterMoving,
-      totalRenterCgtDrag: renterTaxFinal.taxDrag / deflator, totalBuyerCgtDrag: buyerTaxFinal.taxDrag / deflator,
+      totalRenterCgtDrag: renterTaxFinal.taxDrag / deflator, totalBuyerCgtDrag: buyerTaxFinal.taxDrag / deflator + (v === real ? realisedTaxReal : realisedTax),
       totalOverlookedSum: totals.cumulativeOverlookedFees,
     };
   };
@@ -717,6 +853,14 @@ export function runProjection(
   const effectiveMonthlyCostRentingReal = (real.rent + real.renterMoving) / totalMonths;
 
   return {
+    standard: bank && {
+      interest: bank.breakdown.mortgageInterest, realInterest: bank.realBreakdown.mortgageInterest,
+      upfront: bank.upfrontCashBuyer, monthlyMortgage: bank.initialMonthlyMortgage,
+      yearOneCash: bank.snapshots[0].buyerAnnualCashOutflow,
+      mortgageBalance: bank.final.mortgageBalance, everNegativeEquity: bank.everNegativeEquity,
+      breakEvenYear: snapshots.reduce<number | null>((year, s) =>
+        s.standardWealth < s.renterNetWealth - 1e-6 ? null : year ?? s.year, null),
+    },
     snapshots,
     final,
     breakdown,

@@ -1,3 +1,4 @@
+import { financing } from '../engine/calculator';
 import React from 'react';
 import { Copy, Plus, Trash2, Trophy, Edit3 } from 'lucide-react';
 import { CalculatorInputs } from '../engine/calculator';
@@ -260,7 +261,8 @@ export const PropertyComparePanel: React.FC<Props> = ({
               <td>Deposit &amp; Rate</td>
               {rows.map((r) => (
                 <td key={r.prop.id}>
-                  {fmtPct(r.prop.inputs.depositPct, 2)} ({fmtCompactGBP(r.prop.inputs.propertyPrice * (r.prop.inputs.depositPct / 100))}) · {fmtPct(r.sim.baseCase.snapshots[0].mortgageRatePct, 2)}
+                  {r.prop.inputs.purchaseScheme === 'standard' ? '' : r.prop.inputs.purchaseScheme === 'firstHome' ? 'Your First Home · ' : 'Custom loan · '}
+                  {fmtPct(financing(r.prop.inputs).depositPct, 2)} ({fmtCompactGBP(r.prop.inputs.propertyPrice * (financing(r.prop.inputs).depositPct / 100))}) · {fmtPct(r.sim.baseCase.snapshots[0].mortgageRatePct, 2)}
                 </td>
               ))}
             </tr>

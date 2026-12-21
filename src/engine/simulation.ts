@@ -44,6 +44,7 @@ export interface SimulationSummary {
   medianCase: RunResult; // P50 stochastic run
   bestCase: RunResult; // P90 run
   probBuyBeatsRentPct: number;
+  standardRisk?: { winVsRent: number; schemeVsStandard: number; negative: number; p10: number; p90: number };
   probHouseNominalLossPct: number;
   probHouseRealLossPct: number;
   probNegativeEquityPct: number;
@@ -135,6 +136,8 @@ export function runMonteCarloSimulation(inputs: CalculatorInputs): SimulationSum
   const wealthByYear: number[][] = Array.from({ length: H }, () => []);
   const renterByYear: number[][] = Array.from({ length: H }, () => []);
 
+  const standardGaps: number[] = [];
+  let schemeWins = 0, standardNegative = 0;
   let buyWinsCount = 0;
   let nominalLossCount = 0;
   let realLossCount = 0;
@@ -171,6 +174,11 @@ export function runMonteCarloSimulation(inputs: CalculatorInputs): SimulationSum
       renterByYear[y].push(snap.renterNetWealth);
     }
 
+    if (res.standard) {
+      standardGaps.push(fin.standardWealth - fin.renterNetWealth);
+      if (fin.buyerNetWealth >= fin.standardWealth) schemeWins++;
+      if (res.standard.everNegativeEquity) standardNegative++;
+    }
     if (fin.buyMinusRent >= 0) buyWinsCount++;
     if (fin.houseValue < inputs.propertyPrice - 1e-6) nominalLossCount++;
     const realHouseEnd = fin.houseValue / fin.deflator;
@@ -179,6 +187,7 @@ export function runMonteCarloSimulation(inputs: CalculatorInputs): SimulationSum
   }
 
   // Use actual paired paths at the requested ranks of the quantity being compared.
+  standardGaps.sort((a,b) => a - b);
   runOutputs.sort((a, b) => a.final.buyMinusRent - b.final.buyMinusRent);
   const pickRepresentative = (pct: number) => runOutputs[Math.round((runs - 1) * pct)];
   const worstCase = pickRepresentative(0.1);
@@ -239,6 +248,11 @@ export function runMonteCarloSimulation(inputs: CalculatorInputs): SimulationSum
     baseCase,
     medianCase,
     bestCase,
+    standardRisk: standardGaps.length ? {
+      winVsRent: 100 * standardGaps.filter(x => x >= 0).length / runs,
+      schemeVsStandard: 100 * schemeWins / runs, negative: 100 * standardNegative / runs,
+      p10: standardGaps[Math.round((runs - 1) * .1)], p90: standardGaps[Math.round((runs - 1) * .9)],
+    } : undefined,
     probBuyBeatsRentPct: (buyWinsCount / runs) * 100,
     probHouseNominalLossPct: (nominalLossCount / runs) * 100,
     probHouseRealLossPct: (realLossCount / runs) * 100,

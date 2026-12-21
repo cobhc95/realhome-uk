@@ -3,6 +3,9 @@ import { FLAT_GROWTH_LAG_BENCHMARK_PCT } from './leasehold.ts';
 import type { CalculatorInputs } from './calculator.ts';
 
 export const DEFAULT_INPUTS: CalculatorInputs = {
+  purchaseScheme: 'standard', schemeDepositPct: 2.5, customEquityPct: 20,
+  equityFreeYears: 5, equityIntroPct: 1.5, equityOngoingPct: 3, schemeRateOffset: 0,
+  redemption: 'sale', redemptionYear: 5, redemptionPct: 100, redemptionFee: 0,
   propertyPrice: 250000, // £250k default
   tenure: 'freehold_house',
   depositPct: 10, // 10% default
@@ -95,6 +98,9 @@ export const DEFAULT_INPUTS: CalculatorInputs = {
 
 
 const limits: Partial<Record<keyof CalculatorInputs, [number, number]>> = {
+  schemeDepositPct: [0, 98], customEquityPct: [1, 90], schemeRateOffset: [-10, 10],
+  equityFreeYears: [0, 40], equityIntroPct: [0, 30], equityOngoingPct: [0, 30],
+  redemptionYear: [1, 40], redemptionPct: [1, 100], redemptionFee: [0, 100000],
   propertyPrice: [10000, 25000000], depositPct: [0, 100], mortgageTermYears: [1, 45],
   initialRatePct: [0, 25], fixedPeriodYears: [0, 25], followOnRatePct: [0, 25],
   horizonYears: [1, 40], leaseYearsRemaining: [5, 999], groundRentDoublingYears: [5, 50],
@@ -108,6 +114,7 @@ const limits: Partial<Record<keyof CalculatorInputs, [number, number]>> = {
   customFlatReturnPct: [-10, 10], monteCarloRuns: [200, 2000], partnerASharePct: [0, 100],
 };
 const choices: Partial<Record<keyof CalculatorInputs, string[]>> = {
+  purchaseScheme: ['standard', 'firstHome', 'custom'], redemption: ['sale', 'cash', 'invest', 'refinance'],
   nation: ['england_ni', 'scotland', 'wales'], buyerType: ['ftb', 'mover', 'additional'],
   tenure: ['freehold_house', 'leasehold_flat', 'leasehold_house'],
   groundRentMode: ['peppercorn', 'fixed', 'inflation', 'doubling'],
