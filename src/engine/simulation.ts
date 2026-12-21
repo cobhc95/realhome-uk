@@ -123,25 +123,38 @@ export function runMonteCarloSimulation(inputs: CalculatorInputs): SimulationSum
   const meanReversionScale =
     H <= 3 ? 1.0 : H <= 6 ? 0.9 : H <= 10 ? 0.65 : H <= 15 ? 0.48 : H <= 20 ? 0.36 : 0.28;
 
-  // Realistic correlated stock model (computed from the EXACT SAME scaled deviations as seq
-  // so average equity return stays tightly anchored at inputs.investmentReturnPct — never inflating to 11%+!):
-  const useCorrelatedStocks =
-    inputs.enableStockCorrelation && inputs.opportunityMode !== 'savings';
-  const scaledPool = pool.map(
-    (v) => inputs.housePriceGrowthPct + (v - poolMean) * meanReversionScale
-  );
-  const crashDragSum = scaledPool
-    .filter((r) => r < -4)
-    .reduce((acc, r) => acc + Math.min(20, Math.abs(r * 1.15)), 0);
-  const nonCrashCount = Math.max(1, scaledPool.filter((r) => r >= -4).length);
-  const nonCrashBoost = useCorrelatedStocks ? Math.min(2.0, crashDragSum / nonCrashCount) : 0;
-
   // For custom regime mode, calibrate growth-year return so overall expected value matches slider
   const crashP = Math.max(0, Math.min(95, inputs.customCrashProbPct)) / 100;
   const flatP = Math.max(0, Math.min(95 - inputs.customCrashProbPct, inputs.customFlatProbPct)) / 100;
   const growthP = Math.max(0.01, 1 - crashP - flatP);
   const calibratedGrowthReturn =
     (inputs.housePriceGrowthPct - crashP * inputs.customCrashReturnPct - flatP * inputs.customFlatReturnPct) / growthP;
+
+  // Realistic correlated stock model:
+  // - In historical mode: computed from the EXACT SAME scaled deviations as seq
+  // - In custom_regimes mode: computed from the user's custom crash probability & return
+  // Keeps average simulated equity return tightly anchored at inputs.investmentReturnPct!
+  const useCorrelatedStocks =
+    inputs.enableStockCorrelation && inputs.opportunityMode !== 'savings';
+  let nonCrashBoost = 0;
+  if (useCorrelatedStocks) {
+    if (inputs.simulationMode === 'custom_regimes') {
+      const customDrag =
+        inputs.customCrashReturnPct < -4
+          ? crashP * Math.min(20, Math.abs(inputs.customCrashReturnPct * 1.15))
+          : 0;
+      nonCrashBoost = Math.min(2.0, customDrag / Math.max(0.15, 1 - crashP));
+    } else {
+      const scaledPool = pool.map(
+        (v) => inputs.housePriceGrowthPct + (v - poolMean) * meanReversionScale
+      );
+      const crashDragSum = scaledPool
+        .filter((r) => r < -4)
+        .reduce((acc, r) => acc + Math.min(20, Math.abs(r * 1.15)), 0);
+      const nonCrashCount = Math.max(1, scaledPool.filter((r) => r >= -4).length);
+      nonCrashBoost = Math.min(2.0, crashDragSum / nonCrashCount);
+    }
+  }
 
   // Generate paths and run projections
   const runOutputs: Array<{ result: RunResult; finalWealth: number; buyMinusRent: number }> = [];
@@ -213,11 +226,30 @@ export function runMonteCarloSimulation(inputs: CalculatorInputs): SimulationSum
     if (res.everNegativeEquity) negEquityCount++;
   }
 
-  // Sort runs by final house-ownership wealth (P10 = real housing crash path, P90 = real housing boom path)
+  // Sort runs by final house-ownership wealth (P10 = real housing crash path, P90 = real housing boom path).
+  // Pick the representative run closest to the median renter pot within the local ±2.5% band
+  // so a single random stock-noise outlier never skews the P10 / P90 comparison cards!
   runOutputs.sort((a, b) => a.finalWealth - b.finalWealth);
-  const worstCase = runOutputs[Math.floor(runs * 0.1)].result;
-  const medianCase = runOutputs[Math.floor(runs * 0.5)].result;
-  const bestCase = runOutputs[Math.floor(runs * 0.9)].result;
+  const pickRepresentative = (pct: number): RunResult => {
+    const center = Math.floor(runs * pct);
+    const halfBand = Math.max(2, Math.floor(runs * 0.025));
+    const slice = runOutputs.slice(Math.max(0, center - halfBand), Math.min(runs, center + halfBand + 1));
+    const renterVals = slice.map((o) => o.result.final.renterNetWealth).sort((a, b) => a - b);
+    const targetRenter = renterVals[Math.floor(renterVals.length / 2)];
+    let best = slice[Math.floor(slice.length / 2)];
+    let bestDist = Infinity;
+    for (const item of slice) {
+      const dist = Math.abs(item.result.final.renterNetWealth - targetRenter);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = item;
+      }
+    }
+    return best.result;
+  };
+  const worstCase = pickRepresentative(0.1);
+  const medianCase = pickRepresentative(0.5);
+  const bestCase = pickRepresentative(0.9);
 
   const trajectory: PercentileTrajectory = {
     years: Array.from({ length: H }, (_, i) => i + 1),

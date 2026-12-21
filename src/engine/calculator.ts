@@ -255,6 +255,7 @@ export function runProjection(
   const fixedMonths = Math.round(inputs.fixedPeriodYears * 12);
 
   const deposit = inputs.propertyPrice * (inputs.depositPct / 100);
+  const rawLoan = Math.max(0, inputs.propertyPrice - deposit);
   const initialTax = calculatePurchaseTax(
     inputs.propertyPrice,
     inputs.nation,
@@ -262,11 +263,12 @@ export function runProjection(
     inputs.nonResidentSurcharge
   );
 
-  const initialProductFee = inputs.enableMortgageFees ? inputs.mortgageProductFee : 0;
+  // Cash buyers (100% deposit / £0 loan) do not pay a mortgage product fee
+  const initialProductFee = inputs.enableMortgageFees && rawLoan > 0 ? inputs.mortgageProductFee : 0;
   const feePaidUpfront = inputs.addProductFeeToLoan ? 0 : initialProductFee;
   const feeAddedToLoan = inputs.addProductFeeToLoan ? initialProductFee : 0;
 
-  let mortgageBalance = Math.max(0, inputs.propertyPrice - deposit) + feeAddedToLoan;
+  let mortgageBalance = rawLoan + feeAddedToLoan;
 
   const upfrontLegalSurveyMove =
     inputs.buyingConveyancing + inputs.surveyCost + inputs.removalsBuyCost + inputs.brokerFee;
@@ -602,18 +604,24 @@ export function runProjection(
   const renterTaxFinal = applyInvestmentCgt(renterPortfolio, renterContributions, inputs.investmentTaxMode);
   const buyerTaxFinal = applyInvestmentCgt(buyerSidePortfolio, buyerSideContributions, inputs.investmentTaxMode);
 
-  // Break-even year: first year where Buying beats Renting and stays ahead (or first crossing)
+  // Break-even year: sustained crossing where Buying beats Renting and stays ahead to exit
   let breakEvenYear: number | null = null;
-  for (let i = 0; i < snapshots.length; i++) {
-    if (snapshots[i].buyMinusRent >= 0) {
-      breakEvenYear = snapshots[i].year;
-      break;
+  if (snapshots.length > 0 && snapshots[snapshots.length - 1].buyMinusRent >= 0) {
+    breakEvenYear = snapshots[snapshots.length - 1].year;
+    for (let i = snapshots.length - 2; i >= 0; i--) {
+      if (snapshots[i].buyMinusRent >= 0) {
+        breakEvenYear = snapshots[i].year;
+      } else {
+        break;
+      }
     }
   }
 
+  // Strictly post-tax gains so Cash Cost vs Economic Cost Summary reconciles to £0.00 even with GIA CGT!
   const oppDepositAndUpfront = Math.max(0, depositUpfrontShadow - upfrontCashBuyer);
-  const totalRenterGain = Math.max(0, final.renterPortfolio - renterContributions);
-  const oppMonthlyDiff = Math.max(0, totalRenterGain - oppDepositAndUpfront);
+  const totalRenterGainAfterTax = renterTaxFinal.net - renterContributions;
+  const totalBuyerGainAfterTax = buyerTaxFinal.net - buyerSideContributions;
+  const oppMonthlyDiff = Math.max(0, totalRenterGainAfterTax - oppDepositAndUpfront);
 
   const totalCashOutflowExclPrincipal =
     initialTax.total +
@@ -632,10 +640,7 @@ export function runProjection(
 
   // Strict apples-to-apples economic cost identity:
   // (Avg Rent - Avg True Cost to Own) * totalMonths === Buy Net Wealth - Renter Net Wealth EXACTLY.
-  // Properly nets out the buyer's own side-portfolio investment gains against the renter's gains
-  // (so we never double-count opportunity cost when owning becomes cheaper than rent in later years!).
-  const netOpportunityCost =
-    oppDepositAndUpfront + oppMonthlyDiff - Math.max(0, buyerTaxFinal.net - buyerSideContributions);
+  const netOpportunityCost = totalRenterGainAfterTax - totalBuyerGainAfterTax;
   const totalEconomicCostOwning =
     final.cumulativeRentPaid + final.cumulativeRenterMoving - final.buyMinusRent;
 
