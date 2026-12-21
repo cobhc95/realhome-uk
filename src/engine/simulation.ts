@@ -4,7 +4,7 @@ import {
   getHistoricalReturnSequence,
   getWindowReturns,
 } from '../data/ukData';
-import { CalculatorInputs, RunResult, runProjection } from './calculator';
+import { CalculatorInputs, RunResult, getNominalHouseGrowthPct, runProjection } from './calculator';
 
 export interface PercentileTrajectory {
   years: number[];
@@ -89,8 +89,11 @@ export function runMonteCarloSimulation(inputs: CalculatorInputs): SimulationSum
   const runs = Math.max(200, Math.min(2000, Math.round(inputs.monteCarloRuns)));
   const rand = mulberry32(421975); // fixed seed for crisp, non-jittery sliders
 
-  // Deterministic baseline using exact expected growth rate
-  const detSeq = Array.from({ length: H }, () => inputs.housePriceGrowthPct);
+  // Convert user's growth input to NOMINAL annual % (if mode === 'real', adds inflation so Today's £ mode never double-deflates!)
+  const nominalExpectedGrowthPct = getNominalHouseGrowthPct(inputs);
+
+  // Deterministic baseline using exact expected nominal growth rate
+  const detSeq = Array.from({ length: H }, () => nominalExpectedGrowthPct);
   const baseCase = runProjection(inputs, detSeq);
 
   // Determine historical sampling pool
@@ -128,7 +131,7 @@ export function runMonteCarloSimulation(inputs: CalculatorInputs): SimulationSum
   const flatP = Math.max(0, Math.min(95 - inputs.customCrashProbPct, inputs.customFlatProbPct)) / 100;
   const growthP = Math.max(0.01, 1 - crashP - flatP);
   const calibratedGrowthReturn =
-    (inputs.housePriceGrowthPct - crashP * inputs.customCrashReturnPct - flatP * inputs.customFlatReturnPct) / growthP;
+    (nominalExpectedGrowthPct - crashP * inputs.customCrashReturnPct - flatP * inputs.customFlatReturnPct) / growthP;
 
   // Realistic correlated stock model:
   // - In historical mode: computed from the EXACT SAME scaled deviations as seq
@@ -146,7 +149,7 @@ export function runMonteCarloSimulation(inputs: CalculatorInputs): SimulationSum
       nonCrashBoost = Math.min(2.0, customDrag / Math.max(0.15, 1 - crashP));
     } else {
       const scaledPool = pool.map(
-        (v) => inputs.housePriceGrowthPct + (v - poolMean) * meanReversionScale
+        (v) => nominalExpectedGrowthPct + (v - poolMean) * meanReversionScale
       );
       const crashDragSum = scaledPool
         .filter((r) => r < -4)
@@ -175,7 +178,7 @@ export function runMonteCarloSimulation(inputs: CalculatorInputs): SimulationSum
         const startIdx = Math.floor(rand() * pool.length);
         for (let b = 0; b < blockLen && seq.length < H; b++) {
           const deviation = (pool[(startIdx + b) % pool.length] - poolMean) * meanReversionScale;
-          const val = inputs.housePriceGrowthPct + deviation;
+          const val = nominalExpectedGrowthPct + deviation;
           seq.push(Math.max(-35, Math.min(40, val)));
         }
       }
@@ -358,7 +361,10 @@ export function computeSensitivityMatrix(inputs: CalculatorInputs): SensitivityM
   const cells = growthValues.map((g) => {
     const seq = Array.from({ length: Math.max(1, Math.round(inputs.horizonYears)) }, () => g);
     return investValues.map((inv) => {
-      const res = runProjection({ ...inputs, housePriceGrowthPct: g, investmentReturnPct: inv }, seq);
+      const res = runProjection(
+        { ...inputs, housePriceGrowthMode: 'nominal', housePriceGrowthPct: g, investmentReturnPct: inv },
+        seq
+      );
       const def = inputs.showRealTerms ? res.final.deflator : 1;
       return res.final.buyMinusRent / def;
     });

@@ -30,7 +30,7 @@ import {
   computeHistoricalStats,
   computeRollingStats,
 } from './data/ukData';
-import { CalculatorInputs } from './engine/calculator';
+import { CalculatorInputs, getNominalHouseGrowthPct } from './engine/calculator';
 import {
   FLAT_GROWTH_LAG_BENCHMARK_PCT,
   TenureType,
@@ -74,6 +74,7 @@ const PROPERTY_COLORS = [
 const SHARED_INPUT_KEYS: (keyof CalculatorInputs)[] = [
   'horizonYears',
   'housePriceGrowthPct',
+  'housePriceGrowthMode',
   'historicalStartYear',
   'historicalEndYear',
   'bootstrapFromSelectedWindow',
@@ -117,13 +118,17 @@ function nextPropertyColor(existing: SavedProperty[]): string {
 }
 
 function normalizeInputs(raw: Partial<CalculatorInputs>): CalculatorInputs {
-  return {
+  const merged = {
     ...DEFAULT_INPUTS,
     ...raw,
     capexItems: Array.isArray(raw.capexItems) ? raw.capexItems.map((c) => ({ ...c })) : DEFAULT_CAPEX_ITEMS.map((c) => ({ ...c })),
     householdBills: Array.isArray(raw.householdBills) ? raw.householdBills.map((b) => ({ ...b })) : DEFAULT_HOUSEHOLD_BILLS.map((b) => ({ ...b })),
     extraBuyingCosts: Array.isArray(raw.extraBuyingCosts) ? raw.extraBuyingCosts.map((e) => ({ ...e })) : DEFAULT_EXTRA_BUYING_COSTS.map((e) => ({ ...e })),
   };
+  if (raw.housePriceGrowthMode !== 'real' && raw.housePriceGrowthMode !== 'nominal') {
+    merged.housePriceGrowthMode = (merged.housePriceGrowthPct ?? 2.35) <= 3.5 ? 'real' : 'nominal';
+  }
+  return merged;
 }
 
 function cloneInputsDeep(src: CalculatorInputs): CalculatorInputs {
@@ -236,6 +241,7 @@ const DEFAULT_INPUTS: CalculatorInputs = {
 
   // Default to Real 50-year post-CPI UK annual growth (2.35%/yr)
   housePriceGrowthPct: 2.35,
+  housePriceGrowthMode: 'real',
   historicalStartYear: 1975,
   historicalEndYear: 2025,
   bootstrapFromSelectedWindow: false, // keep full 50-yr crash risk visible by default!
@@ -510,7 +516,7 @@ export default function App() {
     updateInputs({
       historicalStartYear: startYear,
       historicalEndYear: endYear,
-      ...(syncGrowth ? { housePriceGrowthPct: cagr } : {}),
+      ...(syncGrowth ? { housePriceGrowthMode: 'nominal', housePriceGrowthPct: cagr } : {}),
     });
   };
 
@@ -584,8 +590,12 @@ export default function App() {
   const buyingWinsBase = baseDelta >= 0;
   const termsLabel = showReal ? "today's £ (real)" : 'nominal £';
 
-  const effMonthlyBuy = deflate(sim.baseCase.effectiveMonthlyCostOwning, dBase, showReal);
-  const effMonthlyRent = deflate(sim.baseCase.effectiveMonthlyCostRenting, dBase, showReal);
+  const effMonthlyBuy = showReal
+    ? sim.baseCase.effectiveMonthlyCostOwningReal
+    : sim.baseCase.effectiveMonthlyCostOwning;
+  const effMonthlyRent = showReal
+    ? sim.baseCase.effectiveMonthlyCostRentingReal
+    : sim.baseCase.effectiveMonthlyCostRenting;
   const yr1BuyerMonthly = (sim.baseCase.snapshots[0]?.buyerAnnualCashOutflow ?? 0) / 12;
   const yr1BuyerAnnual = sim.baseCase.snapshots[0]?.buyerAnnualCashOutflow ?? 0;
   const yr1RenterMonthly = (sim.baseCase.snapshots[0]?.renterAnnualCashOutflow ?? 0) / 12;
@@ -596,8 +606,18 @@ export default function App() {
   );
   const pieTotal = Math.max(1, pieSlices.reduce((s, x) => s + x.value, 0));
 
-  const worstEffMo = deflate(sim.worstCase.effectiveMonthlyCostOwning, dWorst, showReal);
-  const bestEffMo = deflate(sim.bestCase.effectiveMonthlyCostOwning, dBest, showReal);
+  const worstEffMo = showReal
+    ? sim.worstCase.effectiveMonthlyCostOwningReal
+    : sim.worstCase.effectiveMonthlyCostOwning;
+  const worstEffRentMo = showReal
+    ? sim.worstCase.effectiveMonthlyCostRentingReal
+    : sim.worstCase.effectiveMonthlyCostRenting;
+  const bestEffMo = showReal
+    ? sim.bestCase.effectiveMonthlyCostOwningReal
+    : sim.bestCase.effectiveMonthlyCostOwning;
+  const bestEffRentMo = showReal
+    ? sim.bestCase.effectiveMonthlyCostRentingReal
+    : sim.bestCase.effectiveMonthlyCostRenting;
 
   // Co-buyer Year 1 monthly house cost breakdown (all property costs, excluding household bills)
   const yr1MaintMo =
@@ -687,7 +707,12 @@ export default function App() {
 
   const isLeasehold = inputs.tenure !== 'freehold_house';
   const isFlat = inputs.tenure === 'leasehold_flat';
-  const effectiveGrowthPct = inputs.housePriceGrowthPct + (isFlat ? inputs.flatGrowthAdjustmentPct : 0);
+  const effectiveNominalGrowthPct =
+    getNominalHouseGrowthPct(inputs) + (isFlat ? inputs.flatGrowthAdjustmentPct : 0);
+  const effectiveGrowthLabel =
+    inputs.housePriceGrowthMode === 'real'
+      ? `${fmtPct(inputs.housePriceGrowthPct + (isFlat ? inputs.flatGrowthAdjustmentPct : 0), 2)}/yr real (${fmtPct(effectiveNominalGrowthPct, 2)} nom)`
+      : `${fmtPct(effectiveNominalGrowthPct, 2)}/yr nom`;
 
   const virtualFreeholdToday = isLeasehold
     ? getImpliedVirtualFreehold(inputs.propertyPrice, inputs.leaseYearsRemaining)
@@ -995,7 +1020,7 @@ export default function App() {
             <div className="hero-top">
               <div>
                 <p className={`verdict-eyebrow ${buyingWinsBase ? '' : 'rent-wins'}`}>
-                  {inputs.horizonYears}-Year Outlook · {inputs.tenure === 'freehold_house' ? 'Freehold House' : inputs.tenure === 'leasehold_flat' ? `Leasehold Flat (${Math.round(inputs.leaseYearsRemaining)}y)` : `Leasehold House (${Math.round(inputs.leaseYearsRemaining)}y)`} · {fmtPct(effectiveGrowthPct, 2)}/yr eff. · {termsLabel}
+                  {inputs.horizonYears}-Year Outlook · {inputs.tenure === 'freehold_house' ? 'Freehold House' : inputs.tenure === 'leasehold_flat' ? `Leasehold Flat (${Math.round(inputs.leaseYearsRemaining)}y)` : `Leasehold House (${Math.round(inputs.leaseYearsRemaining)}y)`} · {effectiveGrowthLabel} · {termsLabel}
                 </p>
                 <h2 className="verdict-headline tabular">
                   {buyingWinsBase ? (
@@ -1070,7 +1095,7 @@ export default function App() {
                     <strong>{fmtCompactGBP(deflate(sim.worstCase.final.renterNetWealth, dWorst, showReal))}</strong>
                   </div>
                   <div className="scenario-compare-row">
-                    <span>{worstEffMo < 0 ? 'Avg net gain (house pays you):' : `Avg real cost (vs ${fmtGBP(deflate(sim.worstCase.effectiveMonthlyCostRenting, dWorst, showReal))} rent):`}</span>
+                    <span>{worstEffMo < 0 ? 'Avg net gain (house pays you):' : `Avg real cost (vs ${fmtGBP(worstEffRentMo)} rent):`}</span>
                     <strong className={worstEffMo < 0 ? 'positive-text' : ''}>
                       {worstEffMo < 0 ? `+${fmtGBP(Math.abs(worstEffMo))}/mo` : `${fmtGBP(worstEffMo)}/mo`}
                     </strong>
@@ -1089,7 +1114,7 @@ export default function App() {
 
               <div className="scenario-card base">
                 <div className="scenario-tag">
-                  <span>🎯 Expected Case ({fmtPct(effectiveGrowthPct, 2)}/yr)</span>
+                  <span>🎯 Expected Case ({fmtPct(inputs.housePriceGrowthPct + (isFlat ? inputs.flatGrowthAdjustmentPct : 0), 2)} {inputs.housePriceGrowthMode === 'real' ? 'real' : 'nom'})</span>
                   <span className="mini-pill">Middle</span>
                 </div>
                 <div className="scenario-sub">Cash left in YOUR pocket if you buy &amp; sell (Yr {inputs.horizonYears})</div>
@@ -1162,7 +1187,7 @@ export default function App() {
                     <strong>{fmtCompactGBP(deflate(sim.bestCase.final.renterNetWealth, dBest, showReal))}</strong>
                   </div>
                   <div className="scenario-compare-row">
-                    <span>{bestEffMo < 0 ? 'Avg net gain (house pays you):' : `Avg real cost (vs ${fmtGBP(deflate(sim.bestCase.effectiveMonthlyCostRenting, dBest, showReal))} rent):`}</span>
+                    <span>{bestEffMo < 0 ? 'Avg net gain (house pays you):' : `Avg real cost (vs ${fmtGBP(bestEffRentMo)} rent):`}</span>
                     <strong className={bestEffMo < 0 ? 'positive-text' : ''}>
                       {bestEffMo < 0 ? `+${fmtGBP(Math.abs(bestEffMo))}/mo` : `${fmtGBP(bestEffMo)}/mo`}
                     </strong>
@@ -1705,13 +1730,7 @@ export default function App() {
                           <tr style={{ fontWeight: 750, background: 'var(--indigo-bg)' }}>
                             <td>True Economic Cost (Owning)</td>
                             <td>
-                              {fmtGBP(
-                                deflate(
-                                  sim.baseCase.effectiveMonthlyCostOwning * inputs.horizonYears * 12,
-                                  dBase,
-                                  showReal
-                                )
-                              )}
+                              {fmtGBP(effMonthlyBuy * inputs.horizonYears * 12)}
                             </td>
                           </tr>
                           <tr style={{ fontWeight: 750, background: 'var(--rent-bg)' }}>

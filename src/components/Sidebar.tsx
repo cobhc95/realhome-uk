@@ -430,7 +430,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <div className="deck-card-head">
               <span className="deck-card-title">📈 Growth &amp; History</span>
               <span className="accordion-badge tabular">
-                {fmtPct(inputs.housePriceGrowthPct + (isFlat ? inputs.flatGrowthAdjustmentPct : 0), 2)}/yr
+                {fmtPct(inputs.housePriceGrowthPct + (isFlat ? inputs.flatGrowthAdjustmentPct : 0), 2)}{' '}
+                {inputs.housePriceGrowthMode === 'real' ? 'real' : 'nom'}
               </span>
             </div>
 
@@ -488,8 +489,36 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </div>
             </div>
 
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, marginBottom: -2 }}>
+              <div className="segmented" style={{ padding: 2 }}>
+                <button
+                  type="button"
+                  style={{ fontSize: 10.5, padding: '2px 7px' }}
+                  className={inputs.housePriceGrowthMode === 'real' ? 'active' : ''}
+                  onClick={() => onChange({ housePriceGrowthMode: 'real' })}
+                  title="Real = growth ABOVE inflation (engine adds your Inflation % automatically so Today's £ never double-deflates)"
+                >
+                  Real (+infl.)
+                </button>
+                <button
+                  type="button"
+                  style={{ fontSize: 10.5, padding: '2px 7px' }}
+                  className={inputs.housePriceGrowthMode !== 'real' ? 'active' : ''}
+                  onClick={() => onChange({ housePriceGrowthMode: 'nominal' })}
+                  title="Nominal = raw £/yr growth (matches headline UK history numbers)"
+                >
+                  Nominal
+                </button>
+              </div>
+              <span className="tabular" style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>
+                {inputs.housePriceGrowthMode === 'real'
+                  ? `= ${fmtPct(((1 + inputs.housePriceGrowthPct / 100) * (1 + inputs.generalInflationPct / 100) - 1) * 100, 2)} nom`
+                  : `= ${fmtPct(((1 + inputs.housePriceGrowthPct / 100) / (1 + inputs.generalInflationPct / 100) - 1) * 100, 2)} real`}
+              </span>
+            </div>
+
             <HybridField
-              label="Expected Growth / yr"
+              label={inputs.housePriceGrowthMode === 'real' ? 'Expected Real Growth / yr' : 'Expected Nominal Growth / yr'}
               value={inputs.housePriceGrowthPct}
               onChange={(v) => onChange({ housePriceGrowthPct: Math.max(-20, Math.min(25, v)) })}
               suffix="%"
@@ -504,9 +533,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <div className="preset-row" style={{ gap: 5 }}>
               <button
                 type="button"
-                className={`preset-pill ${Math.abs(inputs.housePriceGrowthPct - 2.35) < 0.05 ? 'active' : ''}`}
+                className={`preset-pill ${inputs.housePriceGrowthMode === 'real' && Math.abs(inputs.housePriceGrowthPct - 2.35) < 0.05 ? 'active' : ''}`}
                 style={{ fontSize: 11.5, padding: '4px 8px' }}
-                onClick={() => onChange({ housePriceGrowthPct: 2.35 })}
+                onClick={() => onChange({ housePriceGrowthMode: 'real', housePriceGrowthPct: 2.35 })}
               >
                 Real 2.35%
               </button>

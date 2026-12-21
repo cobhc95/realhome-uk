@@ -60,8 +60,12 @@ export const PropertyComparePanel: React.FC<Props> = ({
     const baseDelta = deflate(sim.baseCase.final.buyMinusRent, dBase, showReal);
     const worstDelta = deflate(sim.worstCase.final.buyMinusRent, dWorst, showReal);
     const bestDelta = deflate(sim.bestCase.final.buyMinusRent, dBest, showReal);
-    const effMonthlyBuy = deflate(sim.baseCase.effectiveMonthlyCostOwning, dBase, showReal);
-    const effMonthlyRent = deflate(sim.baseCase.effectiveMonthlyCostRenting, dBase, showReal);
+    const effMonthlyBuy = showReal
+      ? sim.baseCase.effectiveMonthlyCostOwningReal
+      : sim.baseCase.effectiveMonthlyCostOwning;
+    const effMonthlyRent = showReal
+      ? sim.baseCase.effectiveMonthlyCostRentingReal
+      : sim.baseCase.effectiveMonthlyCostRenting;
     const yr1MonthlyOut = (sim.baseCase.snapshots[0]?.buyerAnnualCashOutflow ?? 0) / 12;
     const billsMo = p.inputs.householdBills
       .filter((b) => b.enabled)

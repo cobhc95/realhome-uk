@@ -14,6 +14,7 @@ export type MaintenanceMode = 'percent' | 'fixed';
 export type InvestmentTaxMode = 'isa' | 'gia_basic' | 'gia_higher';
 export type SimulationMode = 'historical' | 'custom_regimes';
 export type OpportunityPresetMode = 'savings' | 'stocks' | 'custom';
+export type HouseGrowthMode = 'real' | 'nominal';
 
 export interface CalculatorInputs {
   // Property & Mortgage
@@ -90,6 +91,7 @@ export interface CalculatorInputs {
 
   // House Price Growth & Historical Window
   housePriceGrowthPct: number;
+  housePriceGrowthMode?: HouseGrowthMode; // 'real' = above inflation (converted using generalInflationPct); 'nominal' = raw £/yr
   historicalStartYear: number;
   historicalEndYear: number;
   bootstrapFromSelectedWindow: boolean;
@@ -192,8 +194,23 @@ export interface RunResult {
   initialMonthlyMortgage: number;
   followOnMonthlyMortgage: number;
   annualCapexTotal: number;
-  effectiveMonthlyCostOwning: number; // economic net cost incl opportunity cost / months
-  effectiveMonthlyCostRenting: number;
+  effectiveMonthlyCostOwning: number; // nominal economic net cost incl opportunity cost / months
+  effectiveMonthlyCostRenting: number; // nominal avg rent + renter moving / months
+  effectiveMonthlyCostOwningReal: number; // exact real-terms avg (each year deflated by its own deflator)
+  effectiveMonthlyCostRentingReal: number;
+}
+
+/**
+ * Returns the effective NOMINAL annual house price growth % used by the projection engine.
+ * - If housePriceGrowthMode === 'real', compounds real growth with generalInflationPct:
+ *   e.g. 2.35% real + 2.5% inflation = 4.91%/yr nominal (never double-deflated in Today's £ mode!).
+ * - Otherwise treats housePriceGrowthPct directly as nominal %/yr.
+ */
+export function getNominalHouseGrowthPct(inputs: CalculatorInputs): number {
+  if (inputs.housePriceGrowthMode === 'real') {
+    return ((1 + inputs.housePriceGrowthPct / 100) * (1 + inputs.generalInflationPct / 100) - 1) * 100;
+  }
+  return inputs.housePriceGrowthPct;
 }
 
 export function calcMonthlyPayment(principal: number, annualRatePct: number, remainingMonths: number): number {
@@ -653,6 +670,19 @@ export function runProjection(
   const effectiveMonthlyCostOwning = totalEconomicCostOwning / totalMonths;
   const effectiveMonthlyCostRenting = (final.cumulativeRentPaid + final.cumulativeRenterMoving) / totalMonths;
 
+  // Exact real-terms monthly averages: deflate each year's cashflow by THAT year's deflator
+  // (never divide a 30-yr cumulative nominal average by the Year-30 deflator!).
+  let totalRentAndMovesReal = 0;
+  let prevCumRentAndMoves = 0;
+  for (const snap of snapshots) {
+    const cur = snap.cumulativeRentPaid + snap.cumulativeRenterMoving;
+    totalRentAndMovesReal += (cur - prevCumRentAndMoves) / snap.deflator;
+    prevCumRentAndMoves = cur;
+  }
+  const finalBuyMinusRentReal = final.buyMinusRent / final.deflator;
+  const effectiveMonthlyCostRentingReal = totalRentAndMovesReal / totalMonths;
+  const effectiveMonthlyCostOwningReal = (totalRentAndMovesReal - finalBuyMinusRentReal) / totalMonths;
+
   const breakdown: CostBreakdown = {
     upfrontTax: initialTax.total,
     upfrontLegalSurveyMove,
@@ -699,5 +729,7 @@ export function runProjection(
     annualCapexTotal: annualCapexBase,
     effectiveMonthlyCostOwning,
     effectiveMonthlyCostRenting,
+    effectiveMonthlyCostOwningReal,
+    effectiveMonthlyCostRentingReal,
   };
 }
