@@ -110,7 +110,7 @@ export const PropertyComparePanel: React.FC<Props> = ({
         <div>
           <h3 className="chart-title">⚖️ Side-by-Side Property Comparison ({properties.length})</h3>
           <p className="chart-sub">
-            Shared across all properties: stay duration ({horizonYears} yrs), growth rate, opportunity cost, inflation &amp; {termsLabel}. Price, rent, extra Buy+/Rent+ difference, bills &amp; leasehold stay saved per property.
+            Ranking compares each property with its own rental alternative. Shared across all properties are stay duration ({horizonYears} yrs), growth rate, opportunity cost, inflation &amp; {termsLabel}. Price, rent, extra Buy+/Rent+ difference, bills &amp; leasehold stay saved per property.
           </p>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
@@ -135,6 +135,8 @@ export const PropertyComparePanel: React.FC<Props> = ({
         </div>
       </div>
 
+      {rows.some(r => r.sim.baseCase.final.leaseYearsAtEnd === 0) &&
+        <p className="danger-text">A lease expires within this horizon. Replacement housing is excluded, so the ranking may be misleading.</p>}
       {/* Winner callout */}
       {winner && properties.length >= 2 && (
         <div className="compare-winner-banner">
@@ -145,22 +147,22 @@ export const PropertyComparePanel: React.FC<Props> = ({
             <div>
               <div style={{ fontSize: 14, fontWeight: 750, color: 'var(--ink)' }}>
                 <span className="pie-dot" style={{ background: winner.prop.color, verticalAlign: '-1px' }} />
-                {winner.prop.label} ranks #1 over {horizonYears} years
+                {winner.prop.label} {runnerUp && winner.baseDelta - runnerUp.baseDelta < 0.5 ? 'ties for first' : 'ranks first'} by buy − rent over {horizonYears} years
               </div>
               <div style={{ fontSize: 12, color: 'var(--ink-secondary)', marginTop: 2 }}>
                 {winner.baseDelta >= 0 ? (
                   <>
-                    Expected outcome:{' '}
+                    Baseline outcome{' '}
                     <strong className="positive-text">{fmtGBP(winner.baseDelta, true)} vs renting</strong>
                   </>
                 ) : (
                   <>
-                    Expected outcome:{' '}
+                    Baseline outcome{' '}
                     <strong className="negative-text">{fmtGBP(winner.baseDelta, true)} vs renting</strong>{' '}
                     (best among your saved properties)
                   </>
                 )}
-                {runnerUp && (
+                {runnerUp && winner.baseDelta - runnerUp.baseDelta >= 0.5 && (
                   <>
                     {' '}
                     · <strong>{fmtGBP(winner.baseDelta - runnerUp.baseDelta)} ahead</strong> of {runnerUp.prop.label}
@@ -170,7 +172,7 @@ export const PropertyComparePanel: React.FC<Props> = ({
             </div>
           </div>
           <div className="mini-pill tabular">
-            {fmtPct(winner.buyWinsProb, 0)} Buy Wins odds
+            {fmtPct(winner.buyWinsProb, 0)} buying wins or ties
           </div>
         </div>
       )}
@@ -194,7 +196,7 @@ export const PropertyComparePanel: React.FC<Props> = ({
             <tr>
               <th style={{ textAlign: 'left', minWidth: 190 }}>Metric</th>
               {rows.map((r) => {
-                const isWinner = properties.length >= 2 && winner && r.prop.id === winner.prop.id;
+                const isWinner = properties.length >= 2 && winner && winner.baseDelta - r.baseDelta < 0.5;
                 const isActive = r.prop.id === activeId;
                 return (
                   <th
@@ -258,7 +260,7 @@ export const PropertyComparePanel: React.FC<Props> = ({
               <td>Deposit &amp; Rate</td>
               {rows.map((r) => (
                 <td key={r.prop.id}>
-                  {fmtPct(r.prop.inputs.depositPct, 0)} ({fmtCompactGBP(r.prop.inputs.propertyPrice * (r.prop.inputs.depositPct / 100))}) · {fmtPct(r.prop.inputs.initialRatePct, 2)}
+                  {fmtPct(r.prop.inputs.depositPct, 2)} ({fmtCompactGBP(r.prop.inputs.propertyPrice * (r.prop.inputs.depositPct / 100))}) · {fmtPct(r.sim.baseCase.snapshots[0].mortgageRatePct, 2)}
                 </td>
               ))}
             </tr>
@@ -304,7 +306,7 @@ export const PropertyComparePanel: React.FC<Props> = ({
               ))}
             </tr>
             <tr>
-              <td>Avg Real Cost to Own (vs Rent)</td>
+              <td>Avg Net Cost to Own (vs Rent)</td>
               {rows.map((r) => (
                 <td key={r.prop.id}>
                   {r.effMonthlyBuy < 0 ? (
@@ -319,7 +321,7 @@ export const PropertyComparePanel: React.FC<Props> = ({
               ))}
             </tr>
             <tr className="compare-highlight-row">
-              <td><strong>Expected (Yr {horizonYears}): Buy − Rent</strong></td>
+              <td><strong>Baseline (Yr {horizonYears}): Buy − Rent</strong></td>
               {rows.map((r) => (
                 <td
                   key={r.prop.id}
@@ -331,7 +333,7 @@ export const PropertyComparePanel: React.FC<Props> = ({
               ))}
             </tr>
             <tr>
-              <td>Worst Case (Bottom 10%)</td>
+              <td>Lower outcome (P10)</td>
               {rows.map((r) => (
                 <td key={r.prop.id} className={r.worstDelta >= 0 ? 'positive-text' : 'negative-text'}>
                   {fmtGBP(r.worstDelta, true)}
@@ -339,7 +341,7 @@ export const PropertyComparePanel: React.FC<Props> = ({
               ))}
             </tr>
             <tr>
-              <td>Best Case (Top 10%)</td>
+              <td>Upper outcome (P90)</td>
               {rows.map((r) => (
                 <td key={r.prop.id} className={r.bestDelta >= 0 ? 'positive-text' : 'negative-text'}>
                   {fmtGBP(r.bestDelta, true)}
@@ -347,7 +349,7 @@ export const PropertyComparePanel: React.FC<Props> = ({
               ))}
             </tr>
             <tr>
-              <td>Buy Wins Probability</td>
+              <td>Buying wins or ties</td>
               {rows.map((r) => (
                 <td key={r.prop.id}><strong>{fmtPct(r.buyWinsProb, 0)}</strong></td>
               ))}
@@ -381,7 +383,7 @@ export const PropertyComparePanel: React.FC<Props> = ({
       <div className="two-col-charts">
         <div className="sub-panel">
           <h4 className="chart-title" style={{ marginBottom: 2 }}>
-            Buy − Rent Over Time (Expected Case)
+            Buy − Rent Over Time (Base case)
           </h4>
           <p className="chart-sub" style={{ marginBottom: 10 }}>
             Above £0 = buying beats renting ({termsLabel}). See when one property overtakes another.
@@ -396,7 +398,7 @@ export const PropertyComparePanel: React.FC<Props> = ({
             Scenario Range Comparison (Yr {horizonYears})
           </h4>
           <p className="chart-sub" style={{ marginBottom: 10 }}>
-            Worst (P10), Expected (Middle) &amp; Best (P90) Buy − Rent outcomes ({termsLabel}).
+            Lower (P10), fixed baseline &amp; upper (P90) Buy − Rent outcomes ({termsLabel}).
           </p>
           <div className="chart-container-sm">
             <PropertyCompareBarChart items={chartItems} />

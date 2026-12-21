@@ -70,7 +70,7 @@ export const NetWealthFanChart: React.FC<{
     labels,
     datasets: [
       {
-        label: 'Buy P90 (Best Case)',
+        label: 'Buy P90',
         data: scale(sim.trajectory.p90),
         borderColor: 'rgba(15, 118, 110, 0.25)',
         backgroundColor: 'rgba(15, 118, 110, 0.10)',
@@ -101,7 +101,7 @@ export const NetWealthFanChart: React.FC<{
         tension: 0.25,
       },
       {
-        label: 'Buy P10 (Worst Case)',
+        label: 'Buy P10',
         data: scale(sim.trajectory.p10),
         borderColor: '#be123c',
         borderWidth: 1.8,
@@ -111,7 +111,7 @@ export const NetWealthFanChart: React.FC<{
         tension: 0.25,
       },
       {
-        label: 'Buy Expected (Base)',
+        label: 'Buy baseline',
         data: scale(sim.baseCase.snapshots.map((s) => s.buyerNetWealth)),
         borderColor: '#0f766e',
         backgroundColor: '#0f766e',
@@ -193,7 +193,7 @@ export const AnnualOutflowChart: React.FC<{
     datasets: [
       {
         label: 'Buyer Annual Cash Outflow',
-        data: baseCase.snapshots.map((s) => Math.round(deflate(s.buyerAnnualCashOutflow, s.deflator, showReal))),
+        data: baseCase.snapshots.map((s) => Math.round(showReal ? s.realBuyerAnnualOutflow : s.buyerAnnualCashOutflow)),
         borderColor: '#0f766e',
         backgroundColor: 'rgba(15, 118, 110, 0.08)',
         borderWidth: 2.5,
@@ -204,7 +204,7 @@ export const AnnualOutflowChart: React.FC<{
       },
       {
         label: 'Renter Annual Cash Outflow',
-        data: baseCase.snapshots.map((s) => Math.round(deflate(s.renterAnnualCashOutflow, s.deflator, showReal))),
+        data: baseCase.snapshots.map((s) => Math.round(showReal ? s.realRenterAnnualOutflow : s.renterAnnualCashOutflow)),
         borderColor: '#d97706',
         backgroundColor: 'rgba(217, 119, 6, 0.08)',
         borderWidth: 2.5,
@@ -248,9 +248,8 @@ export const CostBreakdownChart: React.FC<{
   showReal: boolean;
 }> = ({ baseCase, showReal }) => {
   const ct = getChartTheme();
-  const b = baseCase.breakdown;
-  const d = baseCase.final.deflator;
-  const val = (v: number) => Math.round(deflate(v, d, showReal));
+  const b = showReal ? baseCase.realBreakdown : baseCase.breakdown;
+  const val = (v: number) => Math.round(v);
 
   const items: Array<{ label: string; value: number; color: string }> = [
     { label: 'Mortgage Interest', value: val(b.mortgageInterest), color: '#0f766e' },
@@ -266,9 +265,9 @@ export const CostBreakdownChart: React.FC<{
     { label: 'Mortgage / Remortgage Fees', value: val(b.mortgageFees), color: '#9333ea' },
     { label: 'Legal, Survey & Move-In', value: val(b.upfrontLegalSurveyMove), color: '#fb7185' },
     { label: 'Buildings Insurance', value: val(b.buildingsInsurance), color: '#6366f1' },
-    { label: 'Council Tax Delta', value: val(b.councilTaxDelta), color: '#64748b' },
-    { label: 'Ref: Total Rent Paid', value: val(b.totalRentPaid + b.totalRenterMoving), color: '#d97706' },
-  ].filter((x) => x.value > 0);
+    { label: 'Extra Buying Expenses', value: val(b.buyingExtras), color: '#64748b' },
+    { label: 'Rent, renter extras and moves', value: val(b.totalRentPaid + b.totalRenterMoving), color: '#d97706' },
+  ].filter((x) => x.value !== 0);
 
   const data: ChartData<'bar'> = {
     labels: items.map((i) => i.label),
@@ -321,9 +320,8 @@ export interface PieSliceItem {
 }
 
 export function buildCostPieSlices(baseCase: RunResult, showReal: boolean): PieSliceItem[] {
-  const b = baseCase.breakdown;
-  const d = baseCase.final.deflator;
-  const val = (v: number) => Math.max(0, Math.round(deflate(v, d, showReal)));
+  const b = showReal ? baseCase.realBreakdown : baseCase.breakdown;
+  const val = (v: number) => Math.max(0, v);
 
   return [
     { label: '🏦 Mortgage Interest', value: val(b.mortgageInterest), color: '#0f766e' },
@@ -337,7 +335,7 @@ export function buildCostPieSlices(baseCase: RunResult, showReal: boolean): PieS
     { label: '📜 Lease Extension Cost', value: val(b.leaseExtensionCosts), color: '#a855f7', oneOff: true },
     { label: '📄 Mortgage & Remortgage Fees', value: val(b.mortgageFees), color: '#9333ea' },
     { label: '🛡️ Buildings Insurance', value: val(b.buildingsInsurance), color: '#6366f1' },
-    { label: '➕ Extra Buying Expenses (vs Rent)', value: Math.max(0, val(b.councilTaxDelta)), color: '#64748b' },
+    { label: '➕ Extra Buying Expenses (vs Rent)', value: Math.max(0, val(b.buyingExtras)), color: '#64748b' },
   ].filter((x) => x.value > 0);
 }
 
@@ -590,15 +588,16 @@ export const OutcomeHistogramChart: React.FC<{
 
 /* 6. Leasehold Relativity Curve (Value % of Virtual Freehold vs Years Remaining) */
 export const LeaseRelativityChart: React.FC<{
+  isFlat: boolean;
   currentLeaseYears: number;
   endLeaseYears: number;
-}> = ({ currentLeaseYears, endLeaseYears }) => {
+}> = ({ isFlat, currentLeaseYears, endLeaseYears }) => {
   const ct = getChartTheme();
-  const years = Array.from({ length: 101 }, (_, i) => 120 - i); // 120 down to 20
+  const years = Array.from({ length: 126 }, (_, i) => 125 - i);
   const curve = years.map((y) => Number((getLeaseRelativity(y) * 100).toFixed(1)));
 
-  const currentIdx = years.findIndex((y) => y === Math.round(Math.min(120, Math.max(20, currentLeaseYears))));
-  const endIdx = years.findIndex((y) => y === Math.round(Math.min(120, Math.max(20, endLeaseYears))));
+  const currentIdx = years.findIndex((y) => y === Math.round(Math.min(125, Math.max(0, currentLeaseYears))));
+  const endIdx = years.findIndex((y) => y === Math.round(Math.min(125, Math.max(0, endLeaseYears))));
   const cliffIdx = years.findIndex((y) => y === 80);
 
   const cliffPlugin: Plugin<'line'> = {
@@ -673,7 +672,7 @@ export const LeaseRelativityChart: React.FC<{
         ticks: { font: { size: 10.5 }, color: ct.muted, maxTicksLimit: 11 },
       },
       y: {
-        min: 20,
+        min: 0,
         max: 102,
         grid: { color: ct.grid },
         ticks: { font: { size: 11 }, color: ct.muted, callback: (v) => `${v}%` },
@@ -683,10 +682,10 @@ export const LeaseRelativityChart: React.FC<{
 
   return (
     <Line
-      key={`${Math.round(currentLeaseYears)}-${Math.round(endLeaseYears)}`}
+      key={`${isFlat}-${Math.round(currentLeaseYears)}-${Math.round(endLeaseYears)}`}
       data={data}
       options={options}
-      plugins={[cliffPlugin]}
+      plugins={isFlat ? [cliffPlugin] : []}
     />
   );
 };
@@ -713,10 +712,9 @@ export const LeaseExtensionTimingChart: React.FC<{
 }) => {
   const ct = getChartTheme();
   const scenarios = Array.from(
-    new Set([Math.max(20, Math.round(currentLeaseYears)), 85, 82, 79, 75, 70, 60, 50])
+    new Set([Math.round(currentLeaseYears), 85, 82, 79, 75, 70, 60, 50])
   )
-    .sort((a, b) => b - a)
-    .slice(0, 7);
+    .sort((a, b) => b - a);
 
   const estimates = scenarios.map((yrs) =>
     estimateLeaseExtensionCost({
@@ -733,7 +731,7 @@ export const LeaseExtensionTimingChart: React.FC<{
 
   const data: ChartData<'bar'> = {
     labels: scenarios.map((y) =>
-      y === Math.round(currentLeaseYears) ? `${y}y (Now)` : y <= 80 ? `${y}y (MV)` : `${y}y`
+      y === Math.round(currentLeaseYears) ? `${y}y (Now)` : !isHouse && y <= 80 ? `${y}y (MV)` : `${y}y`
     ),
     datasets: [
       {
@@ -749,6 +747,7 @@ export const LeaseExtensionTimingChart: React.FC<{
         borderRadius: 2,
       },
       {
+        hidden: isHouse,
         label: '50% Marriage Value (≤80y)',
         data: estimates.map((e) => Math.round(e.marriageValueShare50)),
         backgroundColor: '#be123c',
@@ -892,7 +891,7 @@ export const PropertyCompareBarChart: React.FC<{
     labels,
     datasets: [
       {
-        label: 'Worst Case (Bottom 10%)',
+        label: 'Lower outcome (P10)',
         data: items.map((i) =>
           Math.round(deflate(i.sim.worstCase.final.buyMinusRent, i.sim.worstCase.final.deflator, i.showReal))
         ),
@@ -900,7 +899,7 @@ export const PropertyCompareBarChart: React.FC<{
         borderRadius: 4,
       },
       {
-        label: 'Expected Case (Middle)',
+        label: 'Base case',
         data: items.map((i) =>
           Math.round(deflate(i.sim.baseCase.final.buyMinusRent, i.sim.baseCase.final.deflator, i.showReal))
         ),
@@ -908,7 +907,7 @@ export const PropertyCompareBarChart: React.FC<{
         borderRadius: 4,
       },
       {
-        label: 'Best Case (Top 10%)',
+        label: 'Upper outcome (P90)',
         data: items.map((i) =>
           Math.round(deflate(i.sim.bestCase.final.buyMinusRent, i.sim.bestCase.final.deflator, i.showReal))
         ),

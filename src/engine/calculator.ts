@@ -1,14 +1,14 @@
-import { CapexItem, HouseholdBillItem } from '../data/ukData';
-import { BuyerType, UKNation, calculatePurchaseTax } from './taxes';
+import type { CapexItem, HouseholdBillItem } from '../data/ukData.ts';
+import { type BuyerType, type UKNation, calculatePurchaseTax } from './taxes.ts';
 import {
-  GroundRentMode,
-  LeaseExtensionStrategy,
-  TenureType,
+  type GroundRentMode,
+  type LeaseExtensionStrategy,
+  type TenureType,
   estimateLeaseExtensionCost,
   getGroundRentAtYear,
   getImpliedVirtualFreehold,
   getLeaseRelativity,
-} from './leasehold';
+} from './leasehold.ts';
 
 export type MaintenanceMode = 'percent' | 'fixed';
 export type InvestmentTaxMode = 'isa' | 'gia_basic' | 'gia_higher';
@@ -33,6 +33,7 @@ export interface CalculatorInputs {
   // Leasehold-specific settings (active when tenure !== 'freehold_house')
   leaseYearsRemaining: number;
   groundRentAnnual: number;
+  modernGroundRentAnnual: number;
   groundRentMode: GroundRentMode;
   groundRentDoublingYears: number;
   leaseExtensionStrategy: LeaseExtensionStrategy;
@@ -86,9 +87,6 @@ export interface CalculatorInputs {
   enableCapex: boolean;
   capexItems: CapexItem[];
 
-  enableCouncilTaxDelta: boolean;
-  councilTaxDeltaAnnual: number;
-
   // House Price Growth & Historical Window
   housePriceGrowthPct: number;
   housePriceGrowthMode?: HouseGrowthMode; // 'real' = above inflation (converted using generalInflationPct); 'nominal' = raw £/yr
@@ -116,7 +114,7 @@ export interface CalculatorInputs {
   // Fixed household bills (same whether buying or renting — added to budget & split, never skews Buy vs Rent)
   householdBills: HouseholdBillItem[];
 
-  // Extra monthly costs ONLY when buying vs renting (e.g. extra commute, gardening, higher council band)
+  // Signed monthly costs. Positive rows are paid by the buyer and negative rows by the renter.
   extraBuyingCosts: HouseholdBillItem[];
 }
 
@@ -135,7 +133,7 @@ export interface YearlySnapshot {
   cumulativeInterest: number;
   cumulativePrincipal: number;
   cumulativeMaintenance: number;
-  cumulativeOverlookedFees: number; // mortgage fees + insurance + leasehold + capex + council tax delta
+  cumulativeOverlookedFees: number; // mortgage fees + insurance + leasehold + capex + buying extras
   cumulativeMoveAndTaxCosts: number; // upfront buy tax/legal/survey/removals + future moves + ERC
   exitSellingCosts: number;
   buyerSidePortfolio: number;
@@ -149,13 +147,26 @@ export interface YearlySnapshot {
   buyMinusRent: number; // positive = buying wins
   buyerAnnualCashOutflow: number;
   renterAnnualCashOutflow: number;
-  netCashCostOwning: number; // total all-in cash paid - net equity proceeds - buyerSideNet
-  netCashCostRenting: number; // total rent + renter moving paid
+  netCashCostOwning: number; // housing outflows less equity at exit
+  netCashCostRenting: number; // total rent, renter extras and moving paid
+  realFlows: AccumulatedFlows;
+  realBuyerAnnualOutflow: number;
+  realRenterAnnualOutflow: number;
   isMoveYear: boolean;
   negativeEquity: boolean;
 }
 
+interface AccumulatedFlows {
+  cumulativeInterest: number;
+  cumulativeMaintenance: number;
+  cumulativeOverlookedFees: number;
+  cumulativeMoveAndTaxCosts: number;
+  cumulativeRentPaid: number;
+  cumulativeRenterMoving: number;
+}
+
 export interface CostBreakdown {
+  mortgageInflationBenefit: number;
   upfrontTax: number;
   upfrontLegalSurveyMove: number;
   mortgageInterest: number;
@@ -167,7 +178,7 @@ export interface CostBreakdown {
   leaseExtensionCosts: number;
   leaseDecayLoss: number; // difference between virtual freehold end & actual short-lease value
   capexReserve: number;
-  councilTaxDelta: number;
+  buyingExtras: number;
   futureMovesAndErc: number;
   exitSellingCosts: number;
   totalCashOutflowExclPrincipal: number;
@@ -187,6 +198,7 @@ export interface RunResult {
   snapshots: YearlySnapshot[];
   final: YearlySnapshot;
   breakdown: CostBreakdown;
+  realBreakdown: CostBreakdown;
   breakEvenYear: number | null;
   everNegativeEquity: boolean;
   upfrontCashBuyer: number;
@@ -195,8 +207,8 @@ export interface RunResult {
   followOnMonthlyMortgage: number;
   annualCapexTotal: number;
   effectiveMonthlyCostOwning: number; // nominal economic net cost incl opportunity cost / months
-  effectiveMonthlyCostRenting: number; // nominal avg rent + renter moving / months
-  effectiveMonthlyCostOwningReal: number; // exact real-terms avg (each year deflated by its own deflator)
+  effectiveMonthlyCostRenting: number; // nominal avg rent, renter extras and moving / months
+  effectiveMonthlyCostOwningReal: number; // exact real-terms avg (monthly flows discounted at payment)
   effectiveMonthlyCostRentingReal: number;
 }
 
@@ -213,11 +225,22 @@ export function getNominalHouseGrowthPct(inputs: CalculatorInputs): number {
   return inputs.housePriceGrowthPct;
 }
 
+export function monthlyExtras(inputs: CalculatorInputs) {
+  let buy = 0;
+  let rent = 0;
+  for (const item of inputs.extraBuyingCosts) {
+    if (!item.enabled) continue;
+    buy += Math.max(0, item.monthlyCost);
+    rent += Math.max(0, -item.monthlyCost);
+  }
+  return { buy, rent };
+}
+
 export function calcMonthlyPayment(principal: number, annualRatePct: number, remainingMonths: number): number {
   if (principal <= 0 || remainingMonths <= 0) return 0;
   const r = annualRatePct / 100 / 12;
   if (r <= 1e-9) return principal / remainingMonths;
-  return (principal * r * Math.pow(1 + r, remainingMonths)) / (Math.pow(1 + r, remainingMonths) - 1);
+  return principal * r / -Math.expm1(-remainingMonths * Math.log1p(r));
 }
 
 export function calcAnnualCapex(items: CapexItem[]): number {
@@ -243,11 +266,11 @@ function applyInvestmentCgt(
 }
 
 /**
- * Generates evenly spaced move years strictly inside (1, horizonYears)
+ * Generates evenly spaced move years at year ends before the horizon
  */
 export function getMoveYears(horizonYears: number, futureMovesCount: number): Set<number> {
   const moves = new Set<number>();
-  if (futureMovesCount <= 0 || horizonYears <= 2) return moves;
+  if (futureMovesCount <= 0 || horizonYears <= 1) return moves;
   const count = Math.min(futureMovesCount, Math.max(0, horizonYears - 1));
   for (let i = 1; i <= count; i++) {
     const yr = Math.round((i * horizonYears) / (count + 1));
@@ -261,7 +284,7 @@ export function getMoveYears(horizonYears: number, futureMovesCount: number): Se
 /**
  * Core deterministic simulation given an explicit sequence of annual house price growth rates (%).
  * All cash flows are strictly apples-to-apples:
- * - At t=0, Renter invests the exact same upfront cash the Buyer puts down (deposit + tax + legal + survey + removals + upfront fee).
+ * - At purchase the cheaper side invests the difference in day-one expenses.
  * - Every month, whichever party pays LESS cash invests the exact difference in the market.
  */
 export function runProjection(
@@ -274,6 +297,8 @@ export function runProjection(
   const mortgageMonths = Math.max(12, Math.round(inputs.mortgageTermYears * 12));
   const fixedMonths = Math.round(inputs.fixedPeriodYears * 12);
 
+  // Savings use an after-tax cash yield. CGT applies to investment disposals only.
+  const taxMode = inputs.opportunityMode === 'savings' ? 'isa' : inputs.investmentTaxMode;
   const deposit = inputs.propertyPrice * (inputs.depositPct / 100);
   const rawLoan = Math.max(0, inputs.propertyPrice - deposit);
   const initialTax = calculatePurchaseTax(
@@ -291,18 +316,15 @@ export function runProjection(
   let mortgageBalance = rawLoan + feeAddedToLoan;
 
   const upfrontLegalSurveyMove =
-    inputs.buyingConveyancing + inputs.surveyCost + inputs.removalsBuyCost + inputs.brokerFee;
+    inputs.buyingConveyancing + inputs.surveyCost + inputs.removalsBuyCost + (rawLoan > 0 ? inputs.brokerFee : 0);
   const upfrontCashBuyer = deposit + initialTax.total + upfrontLegalSurveyMove + feePaidUpfront;
 
-  // Renter starts with the exact same cash, minus optional rental moving fee
-  let renterPortfolio = Math.max(0, upfrontCashBuyer - inputs.renterMovingCost);
-  let renterContributions = renterPortfolio;
-
-  // Track pure deposit + upfront opportunity cost separately for breakdown transparency
-  let depositUpfrontShadow = upfrontCashBuyer;
-
-  let buyerSidePortfolio = 0;
-  let buyerSideContributions = 0;
+  // Match day-one budgets even when renting has the larger upfront expense.
+  const upfrontDiff = upfrontCashBuyer - inputs.renterMovingCost;
+  let renterPortfolio = Math.max(0, upfrontDiff);
+  let buyerSidePortfolio = Math.max(0, -upfrontDiff);
+  let depositUpfrontShadow = upfrontDiff;
+  const extras = monthlyExtras(inputs);
 
   const annualCapexBase = inputs.enableCapex ? calcAnnualCapex(inputs.capexItems) : 0;
   const moveYears = inputs.includeSellingCosts ? getMoveYears(H, inputs.futureMovesCount) : new Set<number>();
@@ -319,43 +341,46 @@ export function runProjection(
   let leaseWasExtended = false;
   let groundRentActive = isLeasehold && inputs.groundRentMode !== 'peppercorn';
 
-  let cumInterest = 0;
-  let cumPrincipal = 0;
-  let cumMaintenance = 0;
-  let cumMortgageFees = initialProductFee;
-  let cumMortgageFeesPaidCash = feePaidUpfront;
-  let cumInsurance = 0;
-  let cumLeasehold = 0;
-  let cumGroundRent = 0;
-  let cumLeaseExtensionCost = 0;
-  let cumCapex = 0;
-  let cumCouncilDelta = 0;
-  let cumFutureMoves = 0;
-  let cumRent = 0;
-  let cumRenterMoving = inputs.renterMovingCost;
-
-  let initialMonthlyMortgage = calcMonthlyPayment(mortgageBalance, inputs.initialRatePct, mortgageMonths);
-  let followOnMonthlyMortgage = initialMonthlyMortgage;
-  let followOnCaptured = false;
+  const newLedger = () => ({
+    interest: 0, principal: 0, maintenance: 0, mortgageFees: initialProductFee,
+    insurance: 0, service: 0, groundRent: 0, extension: 0, capex: 0, buyingExtras: 0,
+    futureMoves: 0, rent: 0, renterMoving: inputs.renterMovingCost,
+    renterContributions: renterPortfolio, buyerContributions: buyerSidePortfolio,
+  });
+  const nominal = newLedger();
+  const real = newLedger();
+  type Ledger = typeof nominal;
+  const flows = (v: Ledger): AccumulatedFlows => ({
+    cumulativeInterest: v.interest,
+    cumulativeMaintenance: v.maintenance,
+    cumulativeOverlookedFees: v.mortgageFees + v.insurance + v.service + v.groundRent +
+      v.extension + v.capex + v.buyingExtras,
+    cumulativeMoveAndTaxCosts: initialTax.total + upfrontLegalSurveyMove + v.futureMoves,
+    cumulativeRentPaid: v.rent,
+    cumulativeRenterMoving: v.renterMoving,
+  });
+  const initialMonthlyMortgage = calcMonthlyPayment(mortgageBalance,
+    fixedMonths ? inputs.initialRatePct : inputs.followOnRatePct, mortgageMonths);
+  let followOnMonthlyMortgage = 0;
 
   const snapshots: YearlySnapshot[] = [];
-  let everNegativeEquity = false;
+  let everNegativeEquity = mortgageBalance > houseValue + 1e-6;
 
   const remortgageMonthsInterval = Math.max(12, Math.round(inputs.remortgageEveryYears * 12));
 
   for (let yr = 1; yr <= H; yr++) {
-    const baseAnnualHpiPct = annualHouseGrowthSeqPct[yr - 1] ?? inputs.housePriceGrowthPct;
+    const baseAnnualHpiPct = annualHouseGrowthSeqPct[yr - 1] ?? getNominalHouseGrowthPct(inputs);
     const annualInvPctThisYear = annualInvReturnSeqPct?.[yr - 1] ?? inputs.investmentReturnPct;
     const monthlyInvRate = Math.pow(1 + Math.max(-0.9, annualInvPctThisYear / 100), 1 / 12) - 1;
-    const annualHpiPct = Math.max(-35, baseAnnualHpiPct + growthAdjPct);
+    const annualHpiPct = Math.max(-99, baseAnnualHpiPct + growthAdjPct);
     const monthlyHpiFactor = Math.pow(1 + annualHpiPct / 100, 1 / 12);
     const inflFactor = Math.pow(1 + inputs.generalInflationPct / 100, yr - 1);
     const rentThisMonth = inputs.monthlyRent * Math.pow(1 + inputs.rentGrowthPct / 100, yr - 1);
     const leaseholdThisMonth =
-      inputs.enableLeasehold || isLeasehold
+      inputs.enableLeasehold
         ? (inputs.leaseholdAnnual * Math.pow(1 + inputs.leaseholdGrowthPct / 100, yr - 1)) / 12
         : 0;
-    const groundRentThisMonth =
+    const scheduledGroundRent =
       isLeasehold && groundRentActive
         ? getGroundRentAtYear(
             inputs.groundRentAnnual,
@@ -367,13 +392,10 @@ export function runProjection(
         : 0;
     const insuranceThisMonth = inputs.enableInsurance ? (inputs.buildingsInsuranceAnnual * inflFactor) / 12 : 0;
     const capexThisMonth = inputs.enableCapex ? (annualCapexBase * inflFactor) / 12 : 0;
-    const councilDeltaThisMonth = inputs.enableCouncilTaxDelta
-      ? (inputs.councilTaxDeltaAnnual * inflFactor) / 12
-      : 0;
-    // Positive delta = Buying costs more; Negative delta = Renting costs more
-    const buyerExtraThisMonth = Math.max(0, councilDeltaThisMonth);
-    const renterExtraThisMonth = Math.max(0, -councilDeltaThisMonth);
-
+    const buyerExtraThisMonth = extras.buy * inflFactor;
+    const renterExtraThisMonth = extras.rent * inflFactor;
+    let realBuyerAnnualOutflow = 0;
+    let realRenterAnnualOutflow = 0;
     let buyerAnnualOutflow = 0;
     let renterAnnualOutflow = 0;
     let currentRatePct = inputs.initialRatePct;
@@ -384,19 +406,25 @@ export function runProjection(
       const m = (yr - 1) * 12 + mInYr;
       const remainingMortgageMonths = mortgageMonths - (m - 1);
 
+      const openingValue = houseValue;
       // Grow underlying virtual freehold value monthly, and tick down lease length
       virtualFreeholdValue *= monthlyHpiFactor;
+      // Rent accrues through the month of completion, then stops for a flat.
+      const houseExtensionTerm = leaseWasExtended && !isFlat && m > inputs.leaseYearsRemaining * 12;
+      const groundRentThisMonth = currentLeaseYears <= 0 ? 0 : houseExtensionTerm
+        ? inputs.modernGroundRentAnnual * inflFactor / 12
+        : groundRentActive ? scheduledGroundRent : 0;
       if (isLeasehold) {
-        currentLeaseYears = Math.max(0.5, currentLeaseYears - 1 / 12);
+        currentLeaseYears = Math.max(0, inputs.leaseYearsRemaining + (leaseWasExtended ? (isFlat ? 90 : 50) : 0) - m / 12);
       }
 
       // Check lease extension trigger (executes once when chosen strategy fires)
       let leaseExtensionCostThisMonth = 0;
-      if (isLeasehold && !leaseWasExtended && inputs.leaseExtensionStrategy !== 'never') {
+      if (isLeasehold && currentLeaseYears > 0 && !leaseWasExtended && inputs.leaseExtensionStrategy !== 'never') {
         const triggerYear1 = inputs.leaseExtensionStrategy === 'year_1' && yr === 1 && mInYr === 6;
         const triggerCustom =
           inputs.leaseExtensionStrategy === 'custom_year' &&
-          yr === Math.max(1, Math.min(H, Math.round(inputs.leaseExtensionCustomYear))) &&
+          yr === inputs.leaseExtensionCustomYear &&
           mInYr === 6;
         const triggerAuto82 =
           inputs.leaseExtensionStrategy === 'auto_82' && currentLeaseYears <= 82;
@@ -409,7 +437,7 @@ export function runProjection(
               ? getGroundRentAtYear(
                   inputs.groundRentAnnual,
                   inputs.groundRentMode,
-                  yr - 1,
+                  Math.floor(m / 12),
                   inputs.generalInflationPct,
                   inputs.groundRentDoublingYears
                 )
@@ -417,13 +445,13 @@ export function runProjection(
             groundRentMode: groundRentActive ? inputs.groundRentMode : 'peppercorn',
             inflationPct: inputs.generalInflationPct,
             doublingIntervalYears: inputs.groundRentDoublingYears,
+            elapsedYears: m / 12,
             professionalFees: inputs.leaseExtensionProfFees * inflFactor,
             isHouse: inputs.tenure === 'leasehold_house',
           });
           leaseExtensionCostThisMonth = ext.totalExtensionCost;
-          cumLeaseExtensionCost += ext.totalExtensionCost;
           currentLeaseYears = ext.newLeaseYears;
-          groundRentActive = false; // statutory extension reduces ground rent to peppercorn (£0)!
+          if (isFlat) groundRentActive = false;
           leaseWasExtended = true;
           leaseExtendedThisYear = true;
         }
@@ -440,24 +468,25 @@ export function runProjection(
       depositUpfrontShadow *= 1 + monthlyInvRate;
 
       // Mortgage rate switch after fixed period
-      currentRatePct = m <= fixedMonths ? inputs.initialRatePct : inputs.followOnRatePct;
+      currentRatePct = mortgageBalance === 0 ? 0 : m <= fixedMonths ? inputs.initialRatePct : inputs.followOnRatePct;
 
       // Check remortgage product fee renewal
       let mortgageFeeThisMonth = 0;
+      let renewalFee = 0;
       if (
         inputs.enableMortgageFees &&
         inputs.mortgageProductFee > 0 &&
         mortgageBalance > 0 &&
-        m > 1 &&
-        (m - 1) % remortgageMonthsInterval === 0
+        remainingMortgageMonths > 0 && m > 1 && m > fixedMonths &&
+        (m - 1 - fixedMonths) % remortgageMonthsInterval === 0
       ) {
         const scaledFee = inputs.mortgageProductFee * inflFactor;
-        cumMortgageFees += scaledFee;
+        renewalFee = scaledFee;
         if (inputs.addProductFeeToLoan) {
           mortgageBalance += scaledFee;
+          if (mortgageBalance > openingValue + 1e-6) everNegativeEquity = true;
         } else {
           mortgageFeeThisMonth = scaledFee;
-          cumMortgageFeesPaidCash += scaledFee;
         }
       }
 
@@ -468,15 +497,16 @@ export function runProjection(
       if (mortgageBalance > 0 && remainingMortgageMonths > 0) {
         const monthlyRate = currentRatePct / 100 / 12;
         monthlyPayment = calcMonthlyPayment(mortgageBalance, currentRatePct, remainingMortgageMonths);
-        if (!followOnCaptured && m > fixedMonths) {
+        if (m === fixedMonths + 1) {
           followOnMonthlyMortgage = monthlyPayment;
-          followOnCaptured = true;
         }
         interestThisMonth = mortgageBalance * monthlyRate;
-        principalThisMonth = Math.min(mortgageBalance, Math.max(0, monthlyPayment - interestThisMonth));
+        principalThisMonth = remainingMortgageMonths === 1 ? mortgageBalance : Math.min(mortgageBalance, Math.max(0, monthlyPayment - interestThisMonth));
         mortgageBalance = Math.max(0, mortgageBalance - principalThisMonth);
         monthlyPayment = interestThisMonth + principalThisMonth;
       }
+
+      if (mortgageBalance > houseValue + 1e-6) everNegativeEquity = true;
 
       // Maintenance
       const maintThisMonth =
@@ -489,35 +519,22 @@ export function runProjection(
       let moveCostRenterThisMonth = 0;
       if (mInYr === 12 && moveYears.has(yr)) {
         isMoveYear = true;
+        const moveInflation = inflFactor * (1 + inputs.generalInflationPct / 100);
         const sellTaxAndLegal =
           houseValue * (inputs.estateAgentPct / 100) +
-          (inputs.sellingConveyancing + inputs.epcCost + inputs.removalsSellCost) * inflFactor;
+          (inputs.sellingConveyancing + inputs.epcCost + inputs.removalsSellCost) * moveInflation;
         const nextBuyTax = calculatePurchaseTax(
-          houseValue,
+          Math.round(houseValue * 100) / 100,
           inputs.nation,
-          'mover',
+          inputs.buyerType === 'additional' ? 'additional' : 'mover',
           inputs.nonResidentSurcharge
         ).total;
         const nextBuyLegal =
-          (inputs.buyingConveyancing + inputs.surveyCost + inputs.removalsBuyCost + inputs.brokerFee) * inflFactor;
+          (inputs.buyingConveyancing + inputs.surveyCost + (mortgageBalance > 0 ? inputs.brokerFee : 0)) * moveInflation;
         const ercCost = mortgageBalance * (inputs.ercPctOnMove / 100);
         moveCostBuyerThisMonth = sellTaxAndLegal + nextBuyTax + nextBuyLegal + ercCost;
-        cumFutureMoves += moveCostBuyerThisMonth;
-
-        moveCostRenterThisMonth = inputs.renterMovingCost * inflFactor;
-        cumRenterMoving += moveCostRenterThisMonth;
+        moveCostRenterThisMonth = inputs.renterMovingCost * moveInflation;
       }
-
-      // Accumulate costs
-      cumInterest += interestThisMonth;
-      cumPrincipal += principalThisMonth;
-      cumMaintenance += maintThisMonth;
-      cumInsurance += insuranceThisMonth;
-      cumLeasehold += leaseholdThisMonth;
-      cumGroundRent += groundRentThisMonth;
-      cumCapex += capexThisMonth;
-      cumCouncilDelta += councilDeltaThisMonth;
-      cumRent += rentThisMonth + renterExtraThisMonth;
 
       const buyerOutflow =
         monthlyPayment +
@@ -536,20 +553,34 @@ export function runProjection(
       buyerAnnualOutflow += buyerOutflow;
       renterAnnualOutflow += renterOutflow;
 
-      // Apples-to-apples: cheaper monthly option invests the exact surplus
       const monthlyDiff = buyerOutflow - renterOutflow;
-      if (monthlyDiff > 0) {
-        renterPortfolio += monthlyDiff;
-        renterContributions += monthlyDiff;
-      } else if (monthlyDiff < 0) {
-        const buyerSurplus = -monthlyDiff;
-        buyerSidePortfolio += buyerSurplus;
-        buyerSideContributions += buyerSurplus;
+      const renterDeposit = Math.max(0, monthlyDiff);
+      const buyerDeposit = Math.max(0, -monthlyDiff);
+      renterPortfolio += renterDeposit;
+      buyerSidePortfolio += buyerDeposit;
+
+      const discount = (1 + inputs.generalInflationPct / 100) ** (-m / 12);
+      realBuyerAnnualOutflow += buyerOutflow * discount;
+      realRenterAnnualOutflow += renterOutflow * discount;
+      for (const v of [nominal, real]) {
+        const scale = v === nominal ? 1 : discount;
+        v.interest += interestThisMonth * scale;
+        v.principal += principalThisMonth * scale;
+        v.maintenance += maintThisMonth * scale;
+        v.mortgageFees += renewalFee * scale;
+        v.insurance += insuranceThisMonth * scale;
+        v.service += leaseholdThisMonth * scale;
+        v.groundRent += groundRentThisMonth * scale;
+        v.extension += leaseExtensionCostThisMonth * scale;
+        v.capex += capexThisMonth * scale;
+        v.buyingExtras += buyerExtraThisMonth * scale;
+        v.futureMoves += moveCostBuyerThisMonth * scale;
+        v.rent += (rentThisMonth + renterExtraThisMonth) * scale;
+        v.renterMoving += moveCostRenterThisMonth * scale;
+        v.renterContributions += renterDeposit * scale;
+        v.buyerContributions += buyerDeposit * scale;
       }
 
-      if (mortgageBalance > houseValue) {
-        everNegativeEquity = true;
-      }
     }
 
     const inflFactorEnd = Math.pow(1 + inputs.generalInflationPct / 100, yr);
@@ -558,34 +589,16 @@ export function runProjection(
         (inputs.sellingConveyancing + inputs.epcCost + inputs.removalsSellCost) * inflFactorEnd
       : 0;
 
-    const renterAfterTax = applyInvestmentCgt(renterPortfolio, renterContributions, inputs.investmentTaxMode);
-    const buyerAfterTax = applyInvestmentCgt(buyerSidePortfolio, buyerSideContributions, inputs.investmentTaxMode);
+    const renterAfterTax = applyInvestmentCgt(renterPortfolio, nominal.renterContributions, taxMode);
+    const buyerAfterTax = applyInvestmentCgt(buyerSidePortfolio, nominal.buyerContributions, taxMode);
 
     const buyerNetWealth = houseValue - exitSellingCosts - mortgageBalance + buyerAfterTax.net;
     const renterNetWealth = renterAfterTax.net;
 
-    const totalUpfrontAndMoves = initialTax.total + upfrontLegalSurveyMove + cumFutureMoves;
-    const totalOverlooked =
-      cumMortgageFees + cumInsurance + cumLeasehold + cumGroundRent + cumLeaseExtensionCost + cumCapex + cumCouncilDelta;
-    const totalBuyerCashPaid =
-      upfrontCashBuyer +
-      cumInterest +
-      cumPrincipal +
-      cumMaintenance +
-      cumInsurance +
-      cumLeasehold +
-      cumGroundRent +
-      cumLeaseExtensionCost +
-      cumCapex +
-      cumCouncilDelta +
-      (cumMortgageFeesPaidCash - feePaidUpfront) +
-      cumFutureMoves +
-      exitSellingCosts;
-
-    // Exact cash paid by buyer minus proceeds recovered at exit (excluding opportunity cost)
-    const netCashCostOwning =
-      totalBuyerCashPaid - (houseValue - mortgageBalance) - buyerAfterTax.net;
-    const netCashCostRenting = cumRent + cumRenterMoving;
+    const cash = flows(nominal);
+    const netCashCostOwning = cash.cumulativeMoveAndTaxCosts + cash.cumulativeOverlookedFees +
+      nominal.interest + nominal.maintenance + exitSellingCosts - (houseValue - inputs.propertyPrice);
+    const netCashCostRenting = nominal.rent + nominal.renterMoving;
 
     snapshots.push({
       year: yr,
@@ -595,37 +608,35 @@ export function runProjection(
       leaseYearsAtEnd: currentLeaseYears,
       leaseRelativityPct: isLeasehold ? getLeaseRelativity(currentLeaseYears) * 100 : 100,
       leaseExtendedThisYear,
-      cumulativeGroundRent: cumGroundRent,
-      cumulativeLeaseExtensionCost: cumLeaseExtensionCost,
+      cumulativeGroundRent: nominal.groundRent,
+      cumulativeLeaseExtensionCost: nominal.extension,
       mortgageBalance,
       mortgageRatePct: currentRatePct,
-      cumulativeInterest: cumInterest,
-      cumulativePrincipal: cumPrincipal,
-      cumulativeMaintenance: cumMaintenance,
-      cumulativeOverlookedFees: totalOverlooked,
-      cumulativeMoveAndTaxCosts: totalUpfrontAndMoves,
+      cumulativePrincipal: nominal.principal,
+      ...cash,
+      realFlows: flows(real),
+      realBuyerAnnualOutflow,
+      realRenterAnnualOutflow,
       exitSellingCosts,
       buyerSidePortfolio,
       buyerSidePortfolioNet: buyerAfterTax.net,
       buyerNetWealth,
-      cumulativeRentPaid: cumRent,
-      cumulativeRenterMoving: cumRenterMoving,
       renterPortfolio,
       renterPortfolioNet: renterAfterTax.net,
       renterNetWealth,
-      buyMinusRent: buyerNetWealth - renterNetWealth,
+      buyMinusRent: Math.abs(buyerNetWealth - renterNetWealth) < 1e-6 ? 0 : buyerNetWealth - renterNetWealth,
       buyerAnnualCashOutflow: buyerAnnualOutflow,
       renterAnnualCashOutflow: renterAnnualOutflow,
       netCashCostOwning,
       netCashCostRenting,
       isMoveYear,
-      negativeEquity: mortgageBalance > houseValue,
+      negativeEquity: mortgageBalance > houseValue + 1e-6,
     });
   }
 
   const final = snapshots[snapshots.length - 1];
-  const renterTaxFinal = applyInvestmentCgt(renterPortfolio, renterContributions, inputs.investmentTaxMode);
-  const buyerTaxFinal = applyInvestmentCgt(buyerSidePortfolio, buyerSideContributions, inputs.investmentTaxMode);
+  const renterTaxFinal = applyInvestmentCgt(renterPortfolio, nominal.renterContributions, taxMode);
+  const buyerTaxFinal = applyInvestmentCgt(buyerSidePortfolio, nominal.buyerContributions, taxMode);
 
   // Break-even year: sustained crossing where Buying beats Renting and stays ahead to exit
   let breakEvenYear: number | null = null;
@@ -640,86 +651,49 @@ export function runProjection(
     }
   }
 
-  // Strictly post-tax gains so Cash Cost vs Economic Cost Summary reconciles to £0.00 even with GIA CGT!
-  const oppDepositAndUpfront = Math.max(0, depositUpfrontShadow - upfrontCashBuyer);
-  const totalRenterGainAfterTax = renterTaxFinal.net - renterContributions;
-  const totalBuyerGainAfterTax = buyerTaxFinal.net - buyerSideContributions;
-  const oppMonthlyDiff = Math.max(0, totalRenterGainAfterTax - oppDepositAndUpfront);
-
-  const totalCashOutflowExclPrincipal =
-    initialTax.total +
-    upfrontLegalSurveyMove +
-    cumInterest +
-    cumMaintenance +
-    cumMortgageFees +
-    cumInsurance +
-    cumLeasehold +
-    cumGroundRent +
-    cumLeaseExtensionCost +
-    cumCapex +
-    Math.max(0, cumCouncilDelta) +
-    cumFutureMoves +
-    final.exitSellingCosts;
-
-  // Strict apples-to-apples economic cost identity:
-  // (Avg Rent - Avg True Cost to Own) * totalMonths === Buy Net Wealth - Renter Net Wealth EXACTLY.
-  const netOpportunityCost = totalRenterGainAfterTax - totalBuyerGainAfterTax;
-  const totalEconomicCostOwning =
-    final.cumulativeRentPaid + final.cumulativeRenterMoving - final.buyMinusRent;
-
-  const effectiveMonthlyCostOwning = totalEconomicCostOwning / totalMonths;
-  const effectiveMonthlyCostRenting = (final.cumulativeRentPaid + final.cumulativeRenterMoving) / totalMonths;
-
-  // Exact real-terms monthly averages: deflate each year's cashflow by THAT year's deflator
-  // (never divide a 30-yr cumulative nominal average by the Year-30 deflator!).
-  let totalRentAndMovesReal = 0;
-  let prevCumRentAndMoves = 0;
-  for (const snap of snapshots) {
-    const cur = snap.cumulativeRentPaid + snap.cumulativeRenterMoving;
-    totalRentAndMovesReal += (cur - prevCumRentAndMoves) / snap.deflator;
-    prevCumRentAndMoves = cur;
-  }
-  const finalBuyMinusRentReal = final.buyMinusRent / final.deflator;
-  const effectiveMonthlyCostRentingReal = totalRentAndMovesReal / totalMonths;
-  const effectiveMonthlyCostOwningReal = (totalRentAndMovesReal - finalBuyMinusRentReal) / totalMonths;
-
-  const breakdown: CostBreakdown = {
-    upfrontTax: initialTax.total,
-    upfrontLegalSurveyMove,
-    mortgageInterest: cumInterest,
-    maintenance: cumMaintenance,
-    mortgageFees: cumMortgageFees,
-    buildingsInsurance: cumInsurance,
-    leaseholdCharges: cumLeasehold,
-    groundRent: cumGroundRent,
-    leaseExtensionCosts: cumLeaseExtensionCost,
-    leaseDecayLoss: Math.max(0, final.virtualFreeholdValue - final.houseValue),
-    capexReserve: cumCapex,
-    councilTaxDelta: cumCouncilDelta,
-    futureMovesAndErc: cumFutureMoves,
-    exitSellingCosts: final.exitSellingCosts,
-    totalCashOutflowExclPrincipal,
-    principalRepaid: cumPrincipal,
-    houseAppreciation: final.houseValue - inputs.propertyPrice,
-    opportunityCostDepositAndUpfront: oppDepositAndUpfront,
-    opportunityCostMonthlyDiff: oppMonthlyDiff,
-    totalOpportunityCost: Math.max(0, netOpportunityCost),
-    totalRentPaid: final.cumulativeRentPaid,
-    totalRenterMoving: final.cumulativeRenterMoving,
-    totalRenterCgtDrag: renterTaxFinal.taxDrag,
-    totalBuyerCgtDrag: buyerTaxFinal.taxDrag,
-    totalOverlookedSum:
-      cumMortgageFees + cumInsurance + cumLeasehold + cumGroundRent + cumLeaseExtensionCost + cumCapex + cumCouncilDelta,
+  // Reconcile independently to the difference between the two exit portfolios.
+  const summarize = (v: Ledger, deflator: number): CostBreakdown => {
+    const totals = flows(v);
+    const exitSellingCosts = final.exitSellingCosts / deflator;
+    const totalCashOutflowExclPrincipal = totals.cumulativeMoveAndTaxCosts + totals.cumulativeOverlookedFees +
+      v.interest + v.maintenance + exitSellingCosts;
+    const totalOpportunityCost = (renterTaxFinal.net - buyerTaxFinal.net) / deflator -
+      (v.renterContributions - v.buyerContributions);
+    const shadow = applyInvestmentCgt(Math.abs(depositUpfrontShadow), Math.abs(upfrontDiff), taxMode);
+    const upfrontGain = Math.sign(upfrontDiff) * shadow.net / deflator - upfrontDiff;
+    const financedFees = inputs.addProductFeeToLoan ? v.mortgageFees : 0;
+    return {
+      upfrontTax: initialTax.total, upfrontLegalSurveyMove,
+      mortgageInterest: v.interest, maintenance: v.maintenance, mortgageFees: v.mortgageFees,
+      buildingsInsurance: v.insurance, leaseholdCharges: v.service, groundRent: v.groundRent,
+      leaseExtensionCosts: v.extension,
+      leaseDecayLoss: Math.max(0, final.virtualFreeholdValue - final.houseValue) / deflator,
+      capexReserve: v.capex, buyingExtras: v.buyingExtras,
+      futureMovesAndErc: v.futureMoves, exitSellingCosts, totalCashOutflowExclPrincipal,
+      principalRepaid: v.principal,
+      mortgageInflationBenefit: v === real ? rawLoan + financedFees - v.principal - mortgageBalance / deflator : 0,
+      houseAppreciation: final.houseValue / deflator - inputs.propertyPrice,
+      opportunityCostDepositAndUpfront: upfrontGain,
+      opportunityCostMonthlyDiff: totalOpportunityCost - upfrontGain,
+      totalOpportunityCost, totalRentPaid: v.rent, totalRenterMoving: v.renterMoving,
+      totalRenterCgtDrag: renterTaxFinal.taxDrag / deflator, totalBuyerCgtDrag: buyerTaxFinal.taxDrag / deflator,
+      totalOverlookedSum: totals.cumulativeOverlookedFees,
+    };
   };
-
-  if (!followOnCaptured) {
-    followOnMonthlyMortgage = initialMonthlyMortgage;
-  }
+  const breakdown = summarize(nominal, 1);
+  const realBreakdown = summarize(real, final.deflator);
+  const owning = (b: CostBreakdown) => (b.totalCashOutflowExclPrincipal - b.houseAppreciation -
+    b.mortgageInflationBenefit + b.totalOpportunityCost) / totalMonths;
+  const effectiveMonthlyCostOwning = owning(breakdown);
+  const effectiveMonthlyCostOwningReal = owning(realBreakdown);
+  const effectiveMonthlyCostRenting = (nominal.rent + nominal.renterMoving) / totalMonths;
+  const effectiveMonthlyCostRentingReal = (real.rent + real.renterMoving) / totalMonths;
 
   return {
     snapshots,
     final,
     breakdown,
+    realBreakdown,
     breakEvenYear,
     everNegativeEquity,
     upfrontCashBuyer,

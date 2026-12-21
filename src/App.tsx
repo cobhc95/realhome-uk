@@ -20,9 +20,6 @@ import {
   Copy,
 } from 'lucide-react';
 import {
-  DEFAULT_CAPEX_ITEMS,
-  DEFAULT_EXTRA_BUYING_COSTS,
-  DEFAULT_HOUSEHOLD_BILLS,
   HISTORICAL_WINDOW_PRESETS,
   UK_BENCHMARKS,
   UK_CPI_50YR_AVG_PCT,
@@ -30,9 +27,9 @@ import {
   computeHistoricalStats,
   computeRollingStats,
 } from './data/ukData';
-import { CalculatorInputs, getNominalHouseGrowthPct } from './engine/calculator';
+import { DEFAULT_INPUTS, normalizeInputs } from './engine/inputs';
+import { CalculatorInputs, getNominalHouseGrowthPct, monthlyExtras } from './engine/calculator';
 import {
-  FLAT_GROWTH_LAG_BENCHMARK_PCT,
   TenureType,
   assessLeaseholdRisks,
   estimateLeaseExtensionCost,
@@ -117,20 +114,6 @@ function nextPropertyColor(existing: SavedProperty[]): string {
   return PROPERTY_COLORS[idx >= 0 ? idx : existing.length % PROPERTY_COLORS.length];
 }
 
-function normalizeInputs(raw: Partial<CalculatorInputs>): CalculatorInputs {
-  const merged = {
-    ...DEFAULT_INPUTS,
-    ...raw,
-    capexItems: Array.isArray(raw.capexItems) ? raw.capexItems.map((c) => ({ ...c })) : DEFAULT_CAPEX_ITEMS.map((c) => ({ ...c })),
-    householdBills: Array.isArray(raw.householdBills) ? raw.householdBills.map((b) => ({ ...b })) : DEFAULT_HOUSEHOLD_BILLS.map((b) => ({ ...b })),
-    extraBuyingCosts: Array.isArray(raw.extraBuyingCosts) ? raw.extraBuyingCosts.map((e) => ({ ...e })) : DEFAULT_EXTRA_BUYING_COSTS.map((e) => ({ ...e })),
-  };
-  if (raw.housePriceGrowthMode !== 'real' && raw.housePriceGrowthMode !== 'nominal') {
-    merged.housePriceGrowthMode = (merged.housePriceGrowthPct ?? 2.35) <= 3.5 ? 'real' : 'nominal';
-  }
-  return merged;
-}
-
 function cloneInputsDeep(src: CalculatorInputs): CalculatorInputs {
   return {
     ...src,
@@ -146,17 +129,23 @@ function loadInitialProperties(): { properties: SavedProperty[]; activeId: strin
     if (rawProps) {
       const parsed = JSON.parse(rawProps);
       if (Array.isArray(parsed.properties) && parsed.properties.length > 0) {
-        const properties: SavedProperty[] = parsed.properties.map((p: Partial<SavedProperty>, idx: number) => ({
+        const valid = parsed.properties.filter((p: unknown) => p && typeof p === 'object');
+        if (!valid.length) throw new Error('No saved properties');
+        const properties: SavedProperty[] = valid.map((p: Partial<SavedProperty>, idx: number) => ({
           id: typeof p.id === 'string' && p.id ? p.id : `prop_${Date.now()}_${idx}`,
           label: typeof p.label === 'string' && p.label.trim() ? p.label.trim() : `Property ${String.fromCharCode(65 + (idx % 26))}`,
           color: typeof p.color === 'string' && p.color ? p.color : PROPERTY_COLORS[idx % PROPERTY_COLORS.length],
           inputs: normalizeInputs(p.inputs ?? {}),
         }));
-        const activeExists = properties.some((p) => p.id === parsed.activeId);
-        return {
-          properties,
-          activeId: activeExists ? parsed.activeId : properties[0].id,
-        };
+        const active = properties.find(p => p.id === parsed.activeId) ?? properties[0];
+        const shared = Object.fromEntries(SHARED_INPUT_KEYS.map(k => [k, active.inputs[k]]));
+        const ids = new Set<string>();
+        for (const property of properties) {
+          if (ids.has(property.id)) property.id = `prop_${Date.now()}_${ids.size}`;
+          ids.add(property.id);
+          Object.assign(property.inputs, shared);
+        }
+        return { properties, activeId: active.id };
       }
     }
   } catch {
@@ -172,110 +161,11 @@ function loadInitialProperties(): { properties: SavedProperty[]; activeId: strin
   return { properties: [first], activeId: first.id };
 }
 
-const DEFAULT_INPUTS: CalculatorInputs = {
-  propertyPrice: 250000, // £250k default
-  tenure: 'freehold_house',
-  depositPct: 10, // 10% default
-  nation: 'england_ni',
-  buyerType: 'ftb',
-  nonResidentSurcharge: false,
-  mortgageTermYears: 30, // 30 yrs default
-  initialRatePct: 5.0,
-  fixedPeriodYears: 5,
-  followOnRatePct: 4.5,
-  horizonYears: 15,
-
-  // Leasehold defaults
-  leaseYearsRemaining: 90,
-  groundRentAnnual: 304, // UK English Housing Survey mean
-  groundRentMode: 'fixed',
-  groundRentDoublingYears: 15,
-  leaseExtensionStrategy: 'auto_82',
-  leaseExtensionCustomYear: 5,
-  leaseExtensionProfFees: 3250,
-  flatGrowthAdjustmentPct: FLAT_GROWTH_LAG_BENCHMARK_PCT,
-
-  monthlyRent: 1300, // £1,300/mo default equivalent rent
-  rentGrowthPct: 3.0,
-  generalInflationPct: 2.5,
-  opportunityMode: 'stocks',
-  investmentReturnPct: 8.5,
-  enableStockCorrelation: true, // stocks dip alongside housing crashes
-  investmentTaxMode: 'isa',
-  renterMovingCost: 350,
-
-  maintenanceMode: 'fixed', // modest fixed upkeep, unrelated to house price growth
-  maintenancePct: 0.75,
-  maintenanceFixedAnnual: 1200, // £100/mo routine repairs
-
-  buyingConveyancing: UK_BENCHMARKS.avgConveyancingBuy, // £1,450
-  surveyCost: UK_BENCHMARKS.avgSurveyLevel2, // £550
-  removalsBuyCost: UK_BENCHMARKS.avgRemovalsLocal, // £850
-  brokerFee: 0,
-  estateAgentPct: UK_BENCHMARKS.avgEstateAgentPct, // 1.42%
-  sellingConveyancing: UK_BENCHMARKS.avgConveyancingSell, // £1,000
-  epcCost: UK_BENCHMARKS.avgEpc, // £90
-  removalsSellCost: UK_BENCHMARKS.avgRemovalsLocal, // £850
-
-  includeSellingCosts: false, // optional selling event — off by default (only buying costs shown!)
-  futureMovesCount: 0,
-  ercPctOnMove: 0,
-
-  enableMortgageFees: true,
-  mortgageProductFee: UK_BENCHMARKS.avgMortgageProductFee, // £1,199
-  remortgageEveryYears: 5,
-  addProductFeeToLoan: false,
-
-  enableInsurance: true,
-  buildingsInsuranceAnnual: UK_BENCHMARKS.avgBuildingsInsurance, // £310
-
-  enableLeasehold: false,
-  leaseholdAnnual: UK_BENCHMARKS.avgLeaseholdServiceCharge, // £2,460
-  leaseholdGrowthPct: 4.0,
-
-  enableCapex: true,
-  capexItems: DEFAULT_CAPEX_ITEMS,
-
-  enableCouncilTaxDelta: false,
-  councilTaxDeltaAnnual: 0,
-
-  // Default to Real 50-year post-CPI UK annual growth (2.35%/yr)
-  housePriceGrowthPct: 2.35,
-  housePriceGrowthMode: 'real',
-  historicalStartYear: 1975,
-  historicalEndYear: 2025,
-  bootstrapFromSelectedWindow: false, // keep full 50-yr crash risk visible by default!
-
-  simulationMode: 'historical',
-  customCrashProbPct: 20,
-  customCrashReturnPct: -5,
-  customFlatProbPct: 10,
-  customFlatReturnPct: 1,
-  monteCarloRuns: 800,
-
-  showRealTerms: false,
-
-  coBuyerEnabled: true,
-  partnerAName: 'Partner A',
-  partnerBName: 'Partner B',
-  partnerASharePct: 50,
-
-  householdBills: DEFAULT_HOUSEHOLD_BILLS,
-  extraBuyingCosts: DEFAULT_EXTRA_BUYING_COSTS,
-};
-
 function loadInitialInputs(): CalculatorInputs {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return DEFAULT_INPUTS;
-    const parsed = JSON.parse(raw);
-    return {
-      ...DEFAULT_INPUTS,
-      ...parsed,
-      capexItems: Array.isArray(parsed.capexItems) ? parsed.capexItems : DEFAULT_CAPEX_ITEMS,
-      householdBills: Array.isArray(parsed.householdBills) ? parsed.householdBills : DEFAULT_HOUSEHOLD_BILLS,
-      extraBuyingCosts: Array.isArray(parsed.extraBuyingCosts) ? parsed.extraBuyingCosts : DEFAULT_EXTRA_BUYING_COSTS,
-    };
+    return normalizeInputs(JSON.parse(raw));
   } catch {
     return DEFAULT_INPUTS;
   }
@@ -308,9 +198,13 @@ export default function App() {
   const { properties, activeId } = propState;
   const activeProperty = properties.find((p) => p.id === activeId) ?? properties[0];
   const inputs = activeProperty.inputs;
+  const [saveFailed, setSaveFailed] = useState(false);
   const [editingPropId, setEditingPropId] = useState<string | null>(null);
   const [editingPropName, setEditingPropName] = useState<string>('');
   const [activeTab, setActiveTab] = useState<ActiveTab>('wealth');
+  useEffect(() => {
+    if (activeTab === 'leasehold' && inputs.tenure === 'freehold_house') setActiveTab('wealth');
+  }, [activeTab, inputs.tenure]);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [leftPanelPx, setLeftPanelPx] = useState<number | null>(() => {
     try {
@@ -369,8 +263,9 @@ export default function App() {
     try {
       localStorage.setItem(STORAGE_KEY_PROPS, JSON.stringify(propState));
       localStorage.setItem(STORAGE_KEY, JSON.stringify(inputs));
+      setSaveFailed(false);
     } catch {
-      // ignore storage quota errors
+      setSaveFailed(true);
     }
   }, [propState, inputs]);
 
@@ -392,10 +287,10 @@ export default function App() {
       properties: prev.properties.map((p) => {
         const isActive = p.id === prev.activeId;
         if (isActive && (hasShared || hasLocal)) {
-          return { ...p, inputs: { ...p.inputs, ...sharedPatch, ...localPatch } };
+          return { ...p, inputs: normalizeInputs({ ...p.inputs, ...sharedPatch, ...localPatch }) };
         }
         if (!isActive && hasShared) {
-          return { ...p, inputs: { ...p.inputs, ...sharedPatch } };
+          return { ...p, inputs: normalizeInputs({ ...p.inputs, ...sharedPatch }) };
         }
         return p;
       }),
@@ -461,45 +356,20 @@ export default function App() {
       properties: prev.properties.map((p) => {
         if (p.id !== prev.activeId) return p;
         const cur = p.inputs;
-        if (tenure === 'leasehold_flat') {
-          return {
-            ...p,
-            inputs: {
-              ...cur,
-              tenure,
-              enableLeasehold: true,
-              buyingConveyancing: 2850, // +£350 typical leasehold legal work
-              leaseholdAnnual: cur.leaseholdAnnual > 0 ? cur.leaseholdAnnual : UK_BENCHMARKS.avgLeaseholdServiceCharge,
-              capexItems: cur.capexItems.map((item) =>
-                item.id === 'roof' || item.id === 'windows' ? { ...item, enabled: false } : item
-              ),
-            },
-          };
-        }
-        if (tenure === 'leasehold_house') {
-          return {
-            ...p,
-            inputs: {
-              ...cur,
-              tenure,
-              enableLeasehold: false,
-              buyingConveyancing: 2800,
-              capexItems: cur.capexItems.map((item) =>
-                item.id === 'roof' || item.id === 'windows' ? { ...item, enabled: true } : item
-              ),
-            },
-          };
-        }
+        if (cur.tenure === tenure) return p;
+        const flat = tenure === 'leasehold_flat';
+        const legalDefaults = { freehold_house: UK_BENCHMARKS.avgConveyancingBuy, leasehold_flat: 2850, leasehold_house: 2800 };
         return {
           ...p,
           inputs: {
-            ...cur,
-            tenure,
-            enableLeasehold: false,
-            buyingConveyancing: UK_BENCHMARKS.avgConveyancingBuy,
-            capexItems: cur.capexItems.map((item) =>
-              item.id === 'roof' || item.id === 'windows' ? { ...item, enabled: true } : item
-            ),
+            ...cur, tenure,
+            enableLeasehold: flat,
+            buyingConveyancing: cur.buyingConveyancing === legalDefaults[cur.tenure]
+              ? legalDefaults[tenure] : cur.buyingConveyancing,
+            capexItems: cur.capexItems.map(item => {
+              if (!['roof', 'windows'].includes(item.id) || flat === (cur.tenure === 'leasehold_flat')) return item;
+              return { ...item, enabled: !flat };
+            }),
           },
         };
       }),
@@ -604,7 +474,7 @@ export default function App() {
     () => buildCostPieSlices(sim.baseCase, showReal),
     [sim.baseCase, showReal]
   );
-  const pieTotal = Math.max(1, pieSlices.reduce((s, x) => s + x.value, 0));
+  const pieTotal = pieSlices.reduce((s, x) => s + x.value, 0);
 
   const worstEffMo = showReal
     ? sim.worstCase.effectiveMonthlyCostOwningReal
@@ -620,21 +490,17 @@ export default function App() {
     : sim.bestCase.effectiveMonthlyCostRenting;
 
   // Co-buyer Year 1 monthly house cost breakdown (all property costs, excluding household bills)
-  const yr1MaintMo =
-    inputs.maintenanceMode === 'percent'
-      ? (inputs.propertyPrice * (inputs.maintenancePct / 100)) / 12
-      : inputs.maintenanceFixedAnnual / 12;
-  const isLeaseholdNow = inputs.tenure !== 'freehold_house';
-  const yr1ServiceMo =
-    inputs.enableLeasehold || isLeaseholdNow ? inputs.leaseholdAnnual / 12 : 0;
-  const yr1GroundRentMo =
-    isLeaseholdNow && inputs.groundRentMode !== 'peppercorn' ? inputs.groundRentAnnual / 12 : 0;
+  const first = sim.baseCase.snapshots[0];
+  const yr1MaintMo = first.cumulativeMaintenance / 12;
+  const yr1ServiceMo = inputs.enableLeasehold ? inputs.leaseholdAnnual / 12 : 0;
+  const yr1GroundRentMo = first.cumulativeGroundRent / 12;
   const yr1InsuranceMo = inputs.enableInsurance ? inputs.buildingsInsuranceAnnual / 12 : 0;
-  const yr1CapexMo = inputs.enableCapex ? sim.baseCase.annualCapexTotal / 12 : 0;
-  const yr1CouncilDeltaMo = inputs.enableCouncilTaxDelta ? Math.max(0, inputs.councilTaxDeltaAnnual) / 12 : 0;
-  const yr1MortgageMo = sim.baseCase.initialMonthlyMortgage;
-  const totalSplitHouseMonthly =
-    yr1MortgageMo + yr1MaintMo + yr1ServiceMo + yr1GroundRentMo + yr1InsuranceMo + yr1CapexMo + yr1CouncilDeltaMo;
+  const yr1CapexMo = sim.baseCase.annualCapexTotal / 12;
+  const yr1CouncilDeltaMo = monthlyExtras(inputs).buy;
+  const yr1MortgageMo = (first.cumulativePrincipal + first.cumulativeInterest) / 12;
+  const yr1OneOffMo = (first.cumulativeLeaseExtensionCost + first.cumulativeMoveAndTaxCosts -
+    sim.baseCase.initialTax.total - sim.baseCase.breakdown.upfrontLegalSurveyMove) / 12;
+  const totalSplitHouseMonthly = yr1BuyerMonthly;
   const totalBillsMonthly = inputs.householdBills
     .filter((bill) => bill.enabled)
     .reduce((sum, bill) => sum + bill.monthlyCost, 0);
@@ -670,26 +536,29 @@ export default function App() {
       'Exit Selling Costs',
       'Buyer Side Portfolio (Net)',
       'Buyer Net Wealth',
-      'Cumulative Rent Paid',
+      'Cumulative Rent and Extras',
+      'Cumulative Renter Moves',
       'Renter Portfolio (Net)',
       'Buy Minus Rent',
       'Move Year',
     ];
     const rows = sim.baseCase.snapshots.map((s) => {
+      const f = showReal ? s.realFlows : s;
       const df = (v: number) => Math.round(deflate(v, s.deflator, showReal));
       return [
         s.year,
         df(s.houseValue),
         df(s.mortgageBalance),
         s.mortgageRatePct.toFixed(2),
-        df(s.cumulativeInterest),
-        df(s.cumulativeMaintenance),
-        df(s.cumulativeOverlookedFees),
-        df(s.cumulativeMoveAndTaxCosts),
+        Math.round(f.cumulativeInterest),
+        Math.round(f.cumulativeMaintenance),
+        Math.round(f.cumulativeOverlookedFees),
+        Math.round(f.cumulativeMoveAndTaxCosts),
         df(s.exitSellingCosts),
         df(s.buyerSidePortfolioNet),
         df(s.buyerNetWealth),
-        df(s.cumulativeRentPaid),
+        Math.round(f.cumulativeRentPaid),
+        Math.round(f.cumulativeRenterMoving),
         df(s.renterPortfolioNet),
         df(s.buyMinusRent),
         s.isMoveYear ? 'YES' : 'NO',
@@ -709,9 +578,10 @@ export default function App() {
   const isFlat = inputs.tenure === 'leasehold_flat';
   const effectiveNominalGrowthPct =
     getNominalHouseGrowthPct(inputs) + (isFlat ? inputs.flatGrowthAdjustmentPct : 0);
+  const effectiveRealGrowthPct = (effectiveNominalGrowthPct - inputs.generalInflationPct) / (1 + inputs.generalInflationPct / 100);
   const effectiveGrowthLabel =
     inputs.housePriceGrowthMode === 'real'
-      ? `${fmtPct(inputs.housePriceGrowthPct + (isFlat ? inputs.flatGrowthAdjustmentPct : 0), 2)}/yr real (${fmtPct(effectiveNominalGrowthPct, 2)} nom)`
+      ? `${fmtPct(effectiveRealGrowthPct, 2)}/yr real (${fmtPct(effectiveNominalGrowthPct, 2)} nom)`
       : `${fmtPct(effectiveNominalGrowthPct, 2)}/yr nom`;
 
   const virtualFreeholdToday = isLeasehold
@@ -745,6 +615,7 @@ export default function App() {
   const leaseRiskFlags = useMemo(
     () =>
       assessLeaseholdRisks({
+        isHouse: !isFlat,
         propertyPrice: inputs.propertyPrice,
         leaseYearsRemaining: inputs.leaseYearsRemaining,
         groundRentAnnual: inputs.groundRentAnnual,
@@ -752,6 +623,7 @@ export default function App() {
         doublingIntervalYears: inputs.groundRentDoublingYears,
       }),
     [
+      isFlat,
       inputs.propertyPrice,
       inputs.leaseYearsRemaining,
       inputs.groundRentAnnual,
@@ -760,7 +632,7 @@ export default function App() {
     ]
   );
 
-  const b = sim.baseCase.breakdown;
+  const b = showReal ? sim.baseCase.realBreakdown : sim.baseCase.breakdown;
 
   return (
     <div>
@@ -868,6 +740,7 @@ export default function App() {
 
         {/* Right Analytical Canvas */}
         <main className="main-content">
+          {saveFailed && <div role="alert" className="info-banner">Browser storage unavailable. Changes may be lost when you close this page.</div>}
           {/* Saved Properties Switcher Bar (Compare A, B, C, D...) */}
           <section className="property-bar" aria-label="Saved properties comparison switcher">
             <div className="property-bar-list">
@@ -1023,14 +896,14 @@ export default function App() {
                   {inputs.horizonYears}-Year Outlook · {inputs.tenure === 'freehold_house' ? 'Freehold House' : inputs.tenure === 'leasehold_flat' ? `Leasehold Flat (${Math.round(inputs.leaseYearsRemaining)}y)` : `Leasehold House (${Math.round(inputs.leaseYearsRemaining)}y)`} · {effectiveGrowthLabel} · {termsLabel}
                 </p>
                 <h2 className="verdict-headline tabular">
-                  {buyingWinsBase ? (
+                  {Math.abs(baseDelta) < 0.5 ? 'Buying and renting finish level to the nearest pound' : buyingWinsBase ? (
                     <>Buying leaves you <span style={{ color: '#0f766e' }}>{fmtGBP(Math.abs(baseDelta))} ahead</span> of renting</>
                   ) : (
                     <>Renting + Investing leaves you <span style={{ color: '#b45309' }}>{fmtGBP(Math.abs(baseDelta))} ahead</span> of buying</>
                   )}
                 </h2>
                 <p className="verdict-sub">
-                  Apples-to-apples comparison: the renter puts your exact upfront cash ({fmtGBP(sim.baseCase.upfrontCashBuyer)}) plus every monthly cash difference into{' '}
+                  Both sides start with the same budget. Buying needs {fmtGBP(sim.baseCase.upfrontCashBuyer)} upfront and renting needs {fmtGBP(inputs.renterMovingCost)}. The cheaper side invests the difference upfront and each month in{' '}
                   <strong>
                     {inputs.opportunityMode === 'savings'
                       ? 'a savings account'
@@ -1038,13 +911,13 @@ export default function App() {
                       ? 'stocks / investments'
                       : 'your chosen return'}
                   </strong>{' '}
-                  at <strong>{fmtPct(inputs.investmentReturnPct, 2)}/yr</strong> ({inputs.investmentTaxMode === 'isa' ? 'ISA / tax-free 0%' : inputs.investmentTaxMode === 'gia_basic' ? '18% tax drag' : '24% tax drag'}).
+                  at <strong>{fmtPct(inputs.investmentReturnPct, 2)}/yr</strong> ({inputs.opportunityMode === 'savings' ? 'after-tax interest' : inputs.investmentTaxMode === 'isa' ? 'ISA / tax-free 0%' : inputs.investmentTaxMode === 'gia_basic' ? '18% tax drag' : '24% tax drag'}).
                 </p>
               </div>
 
               <div className="prob-box">
                 <div className="prob-header">
-                  <span className="prob-label">Buy Wins Probability</span>
+                  <span className="prob-label">Simulations where buying wins or ties</span>
                   <span className={`prob-value tabular ${sim.probBuyBeatsRentPct < 50 ? 'rent-wins' : ''}`}>
                     {fmtPct(sim.probBuyBeatsRentPct, 0)}
                   </span>
@@ -1060,18 +933,19 @@ export default function App() {
 
             {/* Plain-English Guide + 3 Scenario Cards */}
             <div className="info-banner" style={{ marginBottom: -4, fontSize: 12 }}>
-              <strong>How to read these 3 boxes in plain English:</strong> Every box compares how much cash you end up with in <strong>Year {inputs.horizonYears}</strong> after either <strong>(1) buying &amp; selling</strong> or <strong>(2) renting &amp; keeping your money in {inputs.opportunityMode === 'savings' ? 'savings' : 'stocks'}</strong>.{' '}
-              {inputs.enableStockCorrelation && inputs.opportunityMode !== 'savings' && (
-                <span>In crash years, stocks also dip realistically alongside house prices (while averaging your chosen {fmtPct(inputs.investmentReturnPct, 1)}/yr over time).</span>
-              )}
+              <strong>Year {inputs.horizonYears} net wealth</strong> includes home equity and after-tax investments. {inputs.includeSellingCosts ? 'Exit costs included.' : 'Exit costs excluded.'} P10 and P90 rank the simulated buying advantage over renting. The centre uses your fixed growth assumptions.
+              {inputs.enableStockCorrelation && inputs.opportunityMode !== 'savings' && ' Simulated investment returns include housing shocks.'}
+              {isLeasehold && (inputs.nation === 'scotland' || inputs.nation === 'england_ni') &&
+                ' Lease assumptions are for England and Wales only. They may not apply in Scotland or Northern Ireland.'}
+              {isLeasehold && sim.baseCase.final.leaseYearsAtEnd === 0 && <strong className="danger-text"> Lease expires within this horizon. The model assigns zero residual value and excludes replacement housing. Shorten the horizon or model an extension before relying on this comparison.</strong>}
             </div>
             <div className="scenario-grid">
               <div className="scenario-card worst">
                 <div className="scenario-tag">
-                  <span>📉 Worst Case (Bad Luck)</span>
-                  <span className="mini-pill risk">Bottom 10%</span>
+                  <span>📉 Lower buy − rent outcome</span>
+                  <span className="mini-pill risk">P10</span>
                 </div>
-                <div className="scenario-sub">Cash left in YOUR pocket if you buy &amp; sell (Yr {inputs.horizonYears})</div>
+                <div className="scenario-sub">Buyer net wealth (Yr {inputs.horizonYears})</div>
                 <div className="scenario-price tabular">
                   {fmtGBP(deflate(sim.worstCase.final.buyerNetWealth, dWorst, showReal))}
                 </div>
@@ -1084,9 +958,9 @@ export default function App() {
                     <span>− Loan still owed to bank:</span>
                     <strong className="danger-text">−{fmtCompactGBP(deflate(sim.worstCase.final.mortgageBalance, dWorst, showReal))}</strong>
                   </div>
-                  {sim.worstCase.final.buyerSidePortfolioNet >= 500 && (
+                  {sim.worstCase.final.buyerSidePortfolioNet > 0.5 && (
                     <div className="scenario-compare-row">
-                      <span>+ Spare cash you saved:</span>
+                      <span>+ Invested surplus:</span>
                       <strong className="positive-text">+{fmtCompactGBP(deflate(sim.worstCase.final.buyerSidePortfolioNet, dWorst, showReal))}</strong>
                     </div>
                   )}
@@ -1095,14 +969,14 @@ export default function App() {
                     <strong>{fmtCompactGBP(deflate(sim.worstCase.final.renterNetWealth, dWorst, showReal))}</strong>
                   </div>
                   <div className="scenario-compare-row">
-                    <span>{worstEffMo < 0 ? 'Avg net gain (house pays you):' : `Avg real cost (vs ${fmtGBP(worstEffRentMo)} rent):`}</span>
+                    <span>{worstEffMo < 0 ? 'Avg economic gain:' : `Avg net cost (vs ${fmtGBP(worstEffRentMo)} rent):`}</span>
                     <strong className={worstEffMo < 0 ? 'positive-text' : ''}>
                       {worstEffMo < 0 ? `+${fmtGBP(Math.abs(worstEffMo))}/mo` : `${fmtGBP(worstEffMo)}/mo`}
                     </strong>
                   </div>
                 </div>
                 <div className={`scenario-verdict tabular ${worstDelta >= 0 ? 'buy' : 'rent'}`}>
-                  {worstDelta >= 0
+                  {Math.abs(worstDelta) < 0.5 ? 'Level to the nearest pound' : worstDelta >= 0
                     ? `✅ Buying wins by +${fmtGBP(worstDelta)}`
                     : `⚠️ Renting wins by ${fmtGBP(Math.abs(worstDelta))}`}
                 </div>
@@ -1114,10 +988,10 @@ export default function App() {
 
               <div className="scenario-card base">
                 <div className="scenario-tag">
-                  <span>🎯 Expected Case ({fmtPct(inputs.housePriceGrowthPct + (isFlat ? inputs.flatGrowthAdjustmentPct : 0), 2)} {inputs.housePriceGrowthMode === 'real' ? 'real' : 'nom'})</span>
-                  <span className="mini-pill">Middle</span>
+                  <span>🎯 Base case ({fmtPct(effectiveNominalGrowthPct, 2)} nominal)</span>
+                  <span className="mini-pill">Baseline</span>
                 </div>
-                <div className="scenario-sub">Cash left in YOUR pocket if you buy &amp; sell (Yr {inputs.horizonYears})</div>
+                <div className="scenario-sub">Buyer net wealth (Yr {inputs.horizonYears})</div>
                 <div className="scenario-price tabular">
                   {fmtGBP(deflate(sim.baseCase.final.buyerNetWealth, dBase, showReal))}
                 </div>
@@ -1130,9 +1004,9 @@ export default function App() {
                     <span>− Loan still owed to bank:</span>
                     <strong className="danger-text">−{fmtCompactGBP(deflate(sim.baseCase.final.mortgageBalance, dBase, showReal))}</strong>
                   </div>
-                  {sim.baseCase.final.buyerSidePortfolioNet >= 500 && (
+                  {sim.baseCase.final.buyerSidePortfolioNet > 0.5 && (
                     <div className="scenario-compare-row">
-                      <span>+ Spare cash you saved:</span>
+                      <span>+ Invested surplus:</span>
                       <strong className="positive-text">+{fmtCompactGBP(deflate(sim.baseCase.final.buyerSidePortfolioNet, dBase, showReal))}</strong>
                     </div>
                   )}
@@ -1141,14 +1015,14 @@ export default function App() {
                     <strong>{fmtCompactGBP(deflate(sim.baseCase.final.renterNetWealth, dBase, showReal))}</strong>
                   </div>
                   <div className="scenario-compare-row">
-                    <span>{effMonthlyBuy < 0 ? 'Avg net gain (house pays you):' : `Avg real cost (vs ${fmtGBP(effMonthlyRent)} rent):`}</span>
+                    <span>{effMonthlyBuy < 0 ? 'Avg economic gain:' : `Avg net cost (vs ${fmtGBP(effMonthlyRent)} rent):`}</span>
                     <strong className={effMonthlyBuy < 0 ? 'positive-text' : ''}>
                       {effMonthlyBuy < 0 ? `+${fmtGBP(Math.abs(effMonthlyBuy))}/mo` : `${fmtGBP(effMonthlyBuy)}/mo`}
                     </strong>
                   </div>
                 </div>
                 <div className={`scenario-verdict tabular ${baseDelta >= 0 ? 'buy' : 'rent'}`}>
-                  {baseDelta >= 0
+                  {Math.abs(baseDelta) < 0.5 ? 'Level to the nearest pound' : baseDelta >= 0
                     ? `✅ Buying wins by +${fmtGBP(baseDelta)}`
                     : `⚠️ Renting wins by ${fmtGBP(Math.abs(baseDelta))}`}
                 </div>
@@ -1160,10 +1034,10 @@ export default function App() {
 
               <div className="scenario-card best">
                 <div className="scenario-tag">
-                  <span>🚀 Best Case (Strong Market)</span>
-                  <span className="mini-pill">Top 10%</span>
+                  <span>🚀 Upper buy − rent outcome</span>
+                  <span className="mini-pill">P90</span>
                 </div>
-                <div className="scenario-sub">Cash left in YOUR pocket if you buy &amp; sell (Yr {inputs.horizonYears})</div>
+                <div className="scenario-sub">Buyer net wealth (Yr {inputs.horizonYears})</div>
                 <div className="scenario-price tabular">
                   {fmtGBP(deflate(sim.bestCase.final.buyerNetWealth, dBest, showReal))}
                 </div>
@@ -1176,9 +1050,9 @@ export default function App() {
                     <span>− Loan still owed to bank:</span>
                     <strong className="danger-text">−{fmtCompactGBP(deflate(sim.bestCase.final.mortgageBalance, dBest, showReal))}</strong>
                   </div>
-                  {sim.bestCase.final.buyerSidePortfolioNet >= 500 && (
+                  {sim.bestCase.final.buyerSidePortfolioNet > 0.5 && (
                     <div className="scenario-compare-row">
-                      <span>+ Spare cash you saved:</span>
+                      <span>+ Invested surplus:</span>
                       <strong className="positive-text">+{fmtCompactGBP(deflate(sim.bestCase.final.buyerSidePortfolioNet, dBest, showReal))}</strong>
                     </div>
                   )}
@@ -1187,20 +1061,20 @@ export default function App() {
                     <strong>{fmtCompactGBP(deflate(sim.bestCase.final.renterNetWealth, dBest, showReal))}</strong>
                   </div>
                   <div className="scenario-compare-row">
-                    <span>{bestEffMo < 0 ? 'Avg net gain (house pays you):' : `Avg real cost (vs ${fmtGBP(bestEffRentMo)} rent):`}</span>
+                    <span>{bestEffMo < 0 ? 'Avg economic gain:' : `Avg net cost (vs ${fmtGBP(bestEffRentMo)} rent):`}</span>
                     <strong className={bestEffMo < 0 ? 'positive-text' : ''}>
                       {bestEffMo < 0 ? `+${fmtGBP(Math.abs(bestEffMo))}/mo` : `${fmtGBP(bestEffMo)}/mo`}
                     </strong>
                   </div>
                 </div>
                 <div className={`scenario-verdict tabular ${bestDelta >= 0 ? 'buy' : 'rent'}`}>
-                  {bestDelta >= 0
+                  {Math.abs(bestDelta) < 0.5 ? 'Level to the nearest pound' : bestDelta >= 0
                     ? `✅ Buying wins by +${fmtGBP(bestDelta)}`
                     : `⚠️ Renting wins by ${fmtGBP(Math.abs(bestDelta))}`}
                 </div>
                 <div className="scenario-meta tabular">
                   <span>Home price: {fmtCompactGBP(deflate(sim.bestCase.final.houseValue, dBest, showReal))}</span>
-                  <span>Boom Chance: {fmtPct(histStats.boomPct, 0)} (50y)</span>
+                  <span>Historical years ≥10% growth: {fmtPct(histStats.boomPct, 0)}</span>
                 </div>
               </div>
             </div>
@@ -1210,7 +1084,7 @@ export default function App() {
           <section className="kpi-grid">
             <div className="kpi-card">
               <div className="kpi-label">
-                💳 Monthly Expenditure{inputs.fixedPeriodYears > 0 ? ` (first ${inputs.fixedPeriodYears} yrs)` : ''}{' '}
+                💳 Year 1 monthly average {' '}
                 <span className="mini-pill tabular" style={{ fontSize: 10, padding: '1px 6px' }}>
                   {billsShortTag}
                 </span>
@@ -1240,10 +1114,10 @@ export default function App() {
             <div className="kpi-card">
               <div className="kpi-label">🔥 Unrecoverable Costs ({inputs.horizonYears} Yrs)</div>
               <div className="kpi-value tabular">
-                {fmtCompactGBP(deflate(b.totalCashOutflowExclPrincipal, dBase, showReal))}
+                {fmtCompactGBP(b.totalCashOutflowExclPrincipal)}
               </div>
               <div className="kpi-sub tabular">
-                <strong>{fmtGBP(deflate(b.totalCashOutflowExclPrincipal, dBase, showReal) / inputs.horizonYears)}/yr</strong> · excl. principal
+                <strong>{fmtGBP(b.totalCashOutflowExclPrincipal / inputs.horizonYears)}/yr</strong> · excl. principal
               </div>
             </div>
 
@@ -1253,7 +1127,7 @@ export default function App() {
                 {sim.baseCase.breakEvenYear ? `Year ${sim.baseCase.breakEvenYear}` : `> ${inputs.horizonYears} yrs`}
               </div>
               <div className="kpi-sub tabular">
-                Upfront: <strong>{fmtGBP(sim.baseCase.upfrontCashBuyer)}</strong> · Opp. cost: <strong>{fmtCompactGBP(deflate(b.totalOpportunityCost, dBase, showReal))}</strong>
+                Upfront: <strong>{fmtGBP(sim.baseCase.upfrontCashBuyer)}</strong> · Opp. cost: <strong>{fmtCompactGBP(b.totalOpportunityCost)}</strong>
               </div>
             </div>
           </section>
@@ -1409,6 +1283,12 @@ export default function App() {
                             <span>{fmtGBP(yr1InsuranceMo * p.share)}/mo</span>
                           </div>
                         )}
+                        {yr1OneOffMo > 0 && (
+                          <div className="partner-line">
+                            <span>Year 1 moves and extension (averaged)</span>
+                            <span>{fmtGBP(yr1OneOffMo * p.share)}/mo</span>
+                          </div>
+                        )}
                         {yr1CouncilDeltaMo > 0 && (
                           <div className="partner-line">
                             <span>➕ Extra Buying Expenses</span>
@@ -1443,11 +1323,11 @@ export default function App() {
               <div>
                 <h3 className="chart-title">🥧 Where Every Pound of Cost Goes (Per Year &amp; Per Month)</h3>
                 <p className="chart-sub">
-                  Non-recoverable ownership expenditure + opportunity cost over {inputs.horizonYears} {inputs.horizonYears === 1 ? 'year' : 'years'} ({termsLabel}). Excludes mortgage principal (which stays yours as equity).
+                  Gross ownership costs plus any positive opportunity cost over {inputs.horizonYears} {inputs.horizonYears === 1 ? 'year' : 'years'} ({termsLabel}). Principal, gains and credits are excluded. The breakdown below includes credits.
                 </p>
               </div>
               <div className="mini-pill tabular">
-                Total: {fmtGBP(pieTotal)} (incl. one-off costs)
+                Gross total {fmtGBP(pieTotal)}
               </div>
             </div>
 
@@ -1476,7 +1356,7 @@ export default function App() {
                         </thead>
                         <tbody>
                           {recurringSlices.map((s) => {
-                            const pct = (s.value / pieTotal) * 100;
+                            const pct = (s.value / Math.max(1, pieTotal)) * 100;
                             const perYr = s.value / inputs.horizonYears;
                             const perMo = perYr / 12;
                             return (
@@ -1486,8 +1366,7 @@ export default function App() {
                                   {s.label}
                                   {s.label.includes('Opportunity Cost') && (
                                     <div style={{ fontSize: 10.5, color: 'var(--ink-muted)', marginLeft: 17 }}>
-                                      {fmtGBP(sim.baseCase.upfrontCashBuyer)} upfront @ {fmtPct(inputs.investmentReturnPct, 1)}/yr
-                                      {inputs.horizonYears > 1 ? ' (compounded)' : ''} + monthly diff
+                                      Net difference in after-tax gains on upfront and monthly savings
                                     </div>
                                   )}
                                 </td>
@@ -1500,7 +1379,7 @@ export default function App() {
                           })}
                           <tr style={{ fontWeight: 700, background: 'var(--surface-alt)' }}>
                             <td>Recurring Subtotal</td>
-                            <td>{((recurringTotal / pieTotal) * 100).toFixed(1)}%</td>
+                            <td>{((recurringTotal / Math.max(1, pieTotal)) * 100).toFixed(1)}%</td>
                             <td>{fmtGBP(recurringTotal / inputs.horizonYears)}/yr</td>
                             <td>{fmtGBP(recurringTotal / (inputs.horizonYears * 12))}/mo</td>
                             <td>{fmtGBP(recurringTotal)}</td>
@@ -1509,11 +1388,11 @@ export default function App() {
                             <>
                               <tr>
                                 <th colSpan={5} style={{ textAlign: 'left', paddingTop: 10, color: 'var(--ink-secondary)' }}>
-                                  One-Off Costs (Paid Once — Not Recurring)
+                                  Purchase, move, sale and extension costs
                                 </th>
                               </tr>
                               {oneOffSlices.map((s) => {
-                                const pct = (s.value / pieTotal) * 100;
+                                const pct = (s.value / Math.max(1, pieTotal)) * 100;
                                 return (
                                   <tr key={s.label}>
                                     <td>
@@ -1530,7 +1409,7 @@ export default function App() {
                             </>
                           )}
                           <tr style={{ fontWeight: 750, background: 'var(--surface-muted)' }}>
-                            <td>Grand Total (Recurring + One-Off)</td>
+                            <td>Gross cost total</td>
                             <td>100%</td>
                             <td style={{ color: 'var(--ink-muted)' }}>—</td>
                             <td style={{ color: 'var(--ink-muted)' }}>—</td>
@@ -1580,7 +1459,7 @@ export default function App() {
                 >
                   <Building2 size={15} />
                   <span>Leasehold</span>
-                  {inputs.leaseYearsRemaining <= 80 && (
+                  {isFlat && inputs.leaseYearsRemaining <= 80 && (
                     <span className="mini-pill risk" style={{ fontSize: 9, padding: '1px 5px' }}>≤80y</span>
                   )}
                 </button>
@@ -1625,7 +1504,7 @@ export default function App() {
                     </p>
                   </div>
                   <div className="mini-pill tabular">
-                    {inputs.futureMovesCount > 0 ? `Includes ${inputs.futureMovesCount} future move(s)` : 'Single stay (no extra moves)'}
+                    {inputs.includeSellingCosts && inputs.futureMovesCount > 0 ? `Includes ${Math.min(inputs.futureMovesCount, inputs.horizonYears - 1)} future move(s)` : 'Single stay (no extra moves)'}
                   </div>
                 </div>
                 <div className="chart-container">
@@ -1637,7 +1516,7 @@ export default function App() {
                     <div>
                       <h3 className="chart-title">Annual Cash Outflow: Buying vs Renting</h3>
                       <p className="chart-sub">
-                        Whichever side pays less each month invests the exact difference. Red dots mark future house moves.
+                        Excludes day-one cash, shared bills and final sale costs. Red dots mark intermediate moves.
                       </p>
                     </div>
                   </div>
@@ -1677,55 +1556,61 @@ export default function App() {
                         <tbody>
                           <tr>
                             <td>Upfront {sim.baseCase.initialTax.taxName} Tax</td>
-                            <td>{fmtGBP(deflate(b.upfrontTax, dBase, showReal))}</td>
+                            <td>{fmtGBP(b.upfrontTax)}</td>
                           </tr>
                           <tr>
                             <td>Legal, Survey, Move-In &amp; Broker</td>
-                            <td>{fmtGBP(deflate(b.upfrontLegalSurveyMove, dBase, showReal))}</td>
+                            <td>{fmtGBP(b.upfrontLegalSurveyMove)}</td>
                           </tr>
                           <tr>
                             <td>Mortgage Interest Paid</td>
-                            <td>{fmtGBP(deflate(b.mortgageInterest, dBase, showReal))}</td>
+                            <td>{fmtGBP(b.mortgageInterest)}</td>
                           </tr>
                           <tr>
                             <td>Routine Maintenance</td>
-                            <td>{fmtGBP(deflate(b.maintenance, dBase, showReal))}</td>
+                            <td>{fmtGBP(b.maintenance)}</td>
                           </tr>
                           <tr>
                             <td>5 Overlooked Costs Combined</td>
-                            <td>{fmtGBP(deflate(b.totalOverlookedSum, dBase, showReal))}</td>
+                            <td>{fmtGBP(b.totalOverlookedSum)}</td>
                           </tr>
                           {b.groundRent > 0 && (
                             <tr>
                               <td style={{ paddingLeft: 20, color: 'var(--ink-muted)' }}>↳ Ground Rent</td>
-                              <td style={{ color: 'var(--ink-muted)' }}>{fmtGBP(deflate(b.groundRent, dBase, showReal))}</td>
+                              <td style={{ color: 'var(--ink-muted)' }}>{fmtGBP(b.groundRent)}</td>
                             </tr>
                           )}
                           {b.leaseExtensionCosts > 0 && (
                             <tr>
                               <td style={{ paddingLeft: 20, color: 'var(--ink-muted)' }}>↳ Lease Extension Cost</td>
-                              <td style={{ color: 'var(--ink-muted)' }}>{fmtGBP(deflate(b.leaseExtensionCosts, dBase, showReal))}</td>
+                              <td style={{ color: 'var(--ink-muted)' }}>{fmtGBP(b.leaseExtensionCosts)}</td>
                             </tr>
                           )}
                           <tr>
                             <td>Future Moves &amp; ERC</td>
-                            <td>{fmtGBP(deflate(b.futureMovesAndErc, dBase, showReal))}</td>
+                            <td>{fmtGBP(b.futureMovesAndErc)}</td>
                           </tr>
                           <tr>
                             <td>Exit Selling Costs (Agent, Legal, EPC)</td>
-                            <td>{fmtGBP(deflate(b.exitSellingCosts, dBase, showReal))}</td>
+                            <td>{fmtGBP(b.exitSellingCosts)}</td>
                           </tr>
                           <tr style={{ fontWeight: 700, background: 'var(--surface-alt)' }}>
                             <td>Gross Non-Equity Costs</td>
-                            <td>{fmtGBP(deflate(b.totalCashOutflowExclPrincipal, dBase, showReal))}</td>
+                            <td>{fmtGBP(b.totalCashOutflowExclPrincipal)}</td>
                           </tr>
                           <tr>
-                            <td>Less: House Price Appreciation</td>
-                            <td className="positive-text">-{fmtGBP(deflate(b.houseAppreciation, dBase, showReal))}</td>
+                            <td>Home value change (gain reduces cost)</td>
+                            <td>{fmtGBP(-b.houseAppreciation, true)}</td>
                           </tr>
+                          {showReal && (
+                            <tr>
+                              <td>Inflation effect on mortgage debt</td>
+                              <td>{fmtGBP(-b.mortgageInflationBenefit, true)}</td>
+                            </tr>
+                          )}
                           <tr>
-                            <td>Plus: Forgone Investment Return</td>
-                            <td className="negative-text">+{fmtGBP(deflate(b.totalOpportunityCost, dBase, showReal))}</td>
+                            <td>Net forgone investment gain after tax</td>
+                            <td>{fmtGBP(b.totalOpportunityCost, true)}</td>
                           </tr>
                           <tr style={{ fontWeight: 750, background: 'var(--indigo-bg)' }}>
                             <td>True Economic Cost (Owning)</td>
@@ -1734,8 +1619,8 @@ export default function App() {
                             </td>
                           </tr>
                           <tr style={{ fontWeight: 750, background: 'var(--rent-bg)' }}>
-                            <td>Total Rent + Renter Moves Paid</td>
-                            <td>{fmtGBP(deflate(b.totalRentPaid + b.totalRenterMoving, dBase, showReal))}</td>
+                            <td>Rent, renter extras and moves</td>
+                            <td>{fmtGBP(b.totalRentPaid + b.totalRenterMoving)}</td>
                           </tr>
                         </tbody>
                       </table>
@@ -1806,7 +1691,7 @@ export default function App() {
                 <div className="sub-panel">
                   <h3 className="chart-title">UK Annual House Price Changes (1975–2025, Nationwide Series)</h3>
                   <p className="chart-sub" style={{ marginBottom: 10 }}>
-                    Red = negative/crash year · Amber = flat (0–2.5%) · Teal = growth (&ge;2.5%). Note: annual averages smooth intra-year peaks (e.g. Feb 2009 hit -17.6% YoY).
+                    Red = negative/crash year · Amber = flat (0–2.5%) · Teal = growth (&ge;2.5%). Note: annual averages smooth intra-year peaks.
                   </p>
                   <div className="chart-container" style={{ height: 290 }}>
                     <HistoricalReturnsChart
@@ -1816,7 +1701,7 @@ export default function App() {
                   </div>
                   <div className="info-banner" style={{ marginTop: 10 }}>
                     <Info size={13} style={{ display: 'inline', verticalAlign: '-2px', marginRight: 5 }} />
-                    Why 50-yr nominal growth ({fmtPct(histStats.cagr50, 2)}/yr) looks high: UK CPI inflation averaged ~{UK_CPI_50YR_AVG_PCT}%/yr across 1975–2025 (spiking above 24% in 1975). Over the last 20 years (2005–2025), nominal UK growth averaged <strong>{fmtPct(histStats.cagr20, 2)}/yr</strong>, and over the last 10 years <strong>{fmtPct(histStats.cagr10, 2)}/yr</strong>.
+                    Why 50-yr nominal growth ({fmtPct(histStats.cagr50, 2)}/yr) looks high: UK CPI inflation averaged ~{UK_CPI_50YR_AVG_PCT.toFixed(2)}%/yr across 1975–2025 (ONS modelled CPI before 1988). Over the last 20 years (2005–2025), nominal UK growth averaged <strong>{fmtPct(histStats.cagr20, 2)}/yr</strong>, and over the last 10 years <strong>{fmtPct(histStats.cagr10, 2)}/yr</strong>.
                   </div>
                 </div>
 
@@ -1825,7 +1710,7 @@ export default function App() {
                   <div className="sub-panel">
                     <h3 className="chart-title">Distribution of Outcomes (Buy − Rent)</h3>
                     <p className="chart-sub" style={{ marginBottom: 10 }}>
-                      {sim.runs} simulations from {sim.sampleSourceLabel}. Teal = Buy wins, Amber = Rent wins.
+                      {sim.runs} simulations from {sim.sampleSourceLabel}. Teal includes ties. Amber means renting wins.
                     </p>
                     <div className="chart-container-sm">
                       <OutcomeHistogramChart histogram={sim.histogram} />
@@ -1847,6 +1732,7 @@ export default function App() {
                             <th>Median</th>
                             <th>Best</th>
                             <th>Lost £</th>
+                            <th>Below CPI</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -1859,6 +1745,7 @@ export default function App() {
                               <td>{fmtPct(rs.medianCagr, 1, true)}</td>
                               <td className="positive-text">{fmtPct(rs.maxCagr, 1, true)}</td>
                               <td>{rs.negativeNominalCount}/{rs.count}</td>
+                              <td>{rs.belowInflationCount}/{rs.count}</td>
                             </tr>
                           ))}
                         </tbody>
@@ -1953,7 +1840,7 @@ export default function App() {
                       {fmtGBP(leaseExtToday.totalExtensionCost)}
                     </div>
                     <div className="field-hint">
-                      {leaseExtToday.marriageValueApplies
+                      {!isFlat ? 'Fees only, ground rent continues' : leaseExtToday.marriageValueApplies
                         ? `Incl. ${fmtGBP(leaseExtToday.marriageValueShare50)} marriage value`
                         : '£0 marriage value (>80 yrs)'}
                     </div>
@@ -1961,16 +1848,16 @@ export default function App() {
                   <div className="risk-chip">
                     <div className="risk-chip-label">Horizon Ground Rent + Service</div>
                     <div className="risk-chip-val tabular">
-                      {fmtGBP(deflate(b.groundRent + b.leaseholdCharges, dBase, showReal))}
+                      {fmtGBP(b.groundRent + b.leaseholdCharges)}
                     </div>
                     <div className="field-hint">
-                      Extension paid in sim: {fmtGBP(deflate(b.leaseExtensionCosts, dBase, showReal))}
+                      Extension paid in sim: {fmtGBP(b.leaseExtensionCosts)}
                     </div>
                   </div>
                   <div className="risk-chip">
                     <div className="risk-chip-label">Short-Lease Value Loss at Exit</div>
                     <div className="risk-chip-val negative-text tabular">
-                      {fmtGBP(deflate(b.leaseDecayLoss, dBase, showReal))}
+                      {fmtGBP(b.leaseDecayLoss)}
                     </div>
                     <div className="field-hint">
                       Exit lease: {Math.round(sim.baseCase.final.leaseYearsAtEnd)}y left
@@ -1983,10 +1870,10 @@ export default function App() {
                   <div className="sub-panel">
                     <h3 className="chart-title">Diminishing Lease Value Curve (Relativity)</h3>
                     <p className="chart-sub" style={{ marginBottom: 10 }}>
-                      Blue dot = today ({Math.round(inputs.leaseYearsRemaining)}y) · Red dot = end of horizon ({Math.round(Math.min(120, sim.baseCase.final.leaseYearsAtEnd))}y). Value drops sharply below 80 years.
+                      Blue dot = today ({Math.round(inputs.leaseYearsRemaining)}y) · Red dot = end of horizon ({Math.round(sim.baseCase.final.leaseYearsAtEnd)}y). Years above 125 share the same value on this illustrative curve.
                     </p>
                     <div className="chart-container-sm">
-                      <LeaseRelativityChart
+                      <LeaseRelativityChart isFlat={isFlat}
                         currentLeaseYears={inputs.leaseYearsRemaining}
                         endLeaseYears={isLeasehold ? sim.baseCase.final.leaseYearsAtEnd : inputs.leaseYearsRemaining - inputs.horizonYears}
                       />
@@ -1996,7 +1883,7 @@ export default function App() {
                   <div className="sub-panel">
                     <h3 className="chart-title">Lease Extension Cost vs Years Remaining</h3>
                     <p className="chart-sub" style={{ marginBottom: 10 }}>
-                      Statutory formula breakdown: waiting past 80 years adds the red 50% marriage value surcharge.
+                      {isFlat ? 'Illustrative estimates at today’s prices and rent. Marriage value can apply at 80 years or less.' : 'A qualifying house extension adds 50 years. The estimate covers professional fees only.'}
                     </p>
                     <div className="chart-container-sm">
                       <LeaseExtensionTimingChart
@@ -2016,17 +1903,18 @@ export default function App() {
                 {/* Breakdown Table */}
                 <div className="sub-panel">
                   <h3 className="chart-title" style={{ marginBottom: 8 }}>
-                    Statutory Lease Extension Breakdown (Extending Today at {Math.round(inputs.leaseYearsRemaining)} yrs → {Math.round(leaseExtToday.newLeaseYears)} yrs)
+                    Illustrative Lease Extension (Extending Today at {Math.round(inputs.leaseYearsRemaining)} yrs → {Math.round(leaseExtToday.newLeaseYears)} yrs)
                   </h3>
                   <div className="table-wrap">
                     <table className="data-table">
                       <thead>
                         <tr>
-                          <th>Component (1993 Act Schedule 13)</th>
+                          <th>Component</th>
                           <th>Estimate</th>
                         </tr>
                       </thead>
                       <tbody>
+                        {isFlat && <>
                         <tr>
                           <td>1. Capitalised Ground Rent (PV at 6.5% yield)</td>
                           <td>{fmtGBP(leaseExtToday.capitalisedGroundRent)}</td>
@@ -2041,12 +1929,13 @@ export default function App() {
                             {fmtGBP(leaseExtToday.marriageValueShare50)}
                           </td>
                         </tr>
+                        </>}
                         <tr>
-                          <td>4. Professional Fees (Your + Landlord legal &amp; RICS valuation)</td>
+                          <td>Professional Fees (Your + Landlord legal &amp; RICS valuation)</td>
                           <td>{fmtGBP(leaseExtToday.professionalFees)}</td>
                         </tr>
                         <tr style={{ fontWeight: 750, background: 'var(--surface-alt)' }}>
-                          <td>Total Estimated Extension Cost (Ground rent resets to £0)</td>
+                          <td>Total extension cost {isFlat ? '(ground rent resets to £0)' : '(ground rent continues)'}</td>
                           <td>{fmtGBP(leaseExtToday.totalExtensionCost)}</td>
                         </tr>
                         <tr>
@@ -2060,7 +1949,8 @@ export default function App() {
 
                 <div className="info-banner">
                   <Info size={13} style={{ display: 'inline', verticalAlign: '-2px', marginRight: 5 }} />
-                  <strong>UK Leasehold Law Note (2026):</strong> The 2-year ownership wait rule was removed on 31 Jan 2025 (Leasehold &amp; Freehold Reform Act 2024), so you can extend from day one. However, <strong>marriage value for leases ≤ 80 years still applies</strong> in statutory valuations until secondary legislation sets the new prescribed rates. New leases granted since 30 June 2022 carry peppercorn (£0) ground rent; extending statutorily also resets ground rent to £0. Estimate only — always instruct a RICS enfranchisement surveyor before serving notice.
+                  <strong>Illustrative England and Wales rules.</strong> Qualifying flat extensions add 90 years with peppercorn rent. The model includes marriage value at 80 years or less. For houses the original rent continues until the original expiry, followed by the modern rent you enter, indexed to inflation. The valuation curve is illustrative. Check eligibility, local law and valuation with a specialist.
+
                 </div>
               </div>
             )}
@@ -2092,14 +1982,16 @@ export default function App() {
                         <th>Cum. Interest</th>
                         <th>Maint. + 5 Overlooked</th>
                         <th>Moves &amp; Tax</th>
+                        <th>Exit costs</th>
                         <th>Buy Net Wealth</th>
-                        <th>Cum. Rent</th>
+                        <th>Rent + extras + moves</th>
                         <th>Rent+Inv Wealth</th>
                         <th>Buy − Rent</th>
                       </tr>
                     </thead>
                     <tbody>
                       {sim.baseCase.snapshots.map((s) => {
+                        const f = showReal ? s.realFlows : s;
                         const df = (v: number) => fmtGBP(deflate(v, s.deflator, showReal));
                         const isBe = sim.baseCase.breakEvenYear === s.year;
                         return (
@@ -2115,11 +2007,12 @@ export default function App() {
                             <td>{df(s.houseValue)}</td>
                             <td>{df(s.mortgageBalance)}</td>
                             <td>{s.mortgageRatePct.toFixed(2)}%</td>
-                            <td>{df(s.cumulativeInterest)}</td>
-                            <td>{df(s.cumulativeMaintenance + s.cumulativeOverlookedFees)}</td>
-                            <td>{df(s.cumulativeMoveAndTaxCosts)}</td>
+                            <td>{fmtGBP(f.cumulativeInterest)}</td>
+                            <td>{fmtGBP(f.cumulativeMaintenance + f.cumulativeOverlookedFees)}</td>
+                            <td>{fmtGBP(f.cumulativeMoveAndTaxCosts)}</td>
+                            <td>{df(s.exitSellingCosts)}</td>
                             <td><strong>{df(s.buyerNetWealth)}</strong></td>
-                            <td>{df(s.cumulativeRentPaid)}</td>
+                            <td>{fmtGBP(f.cumulativeRentPaid + f.cumulativeRenterMoving)}</td>
                             <td><strong>{df(s.renterNetWealth)}</strong></td>
                             <td className={s.buyMinusRent >= 0 ? 'positive-text' : 'negative-text'}>
                               {fmtGBP(deflate(s.buyMinusRent, s.deflator, showReal), true)}
@@ -2139,46 +2032,40 @@ export default function App() {
                 <div>
                   <h3 className="chart-title">The 5 Most Overlooked UK Homeownership Costs (In Your Simulation)</h3>
                   <p className="chart-sub" style={{ marginBottom: 12 }}>
-                    Total impact over {inputs.horizonYears} years ({termsLabel}): <strong>{fmtGBP(deflate(b.totalOverlookedSum, dBase, showReal))}</strong> — toggle or customise each in the left sidebar.
+                    Total impact over {inputs.horizonYears} years ({termsLabel}): <strong>{fmtGBP(b.totalOverlookedSum)}</strong> — toggle or customise each in the left sidebar.
                   </p>
                   <div className="overlooked-grid">
                     <div className="overlooked-card">
                       <span className="overlooked-num">1</span>
                       <h4>Mortgage &amp; Remortgage Fees</h4>
-                      <div className="amt tabular">{fmtGBP(deflate(b.mortgageFees, dBase, showReal))}</div>
+                      <div className="amt tabular">{fmtGBP(b.mortgageFees)}</div>
                       <p>Product fees (£999–£1,499) every 2–5 yrs when remortgaging — plus extra interest if added to the loan balance.</p>
                     </div>
                     <div className="overlooked-card">
                       <span className="overlooked-num">2</span>
                       <h4>Buildings Insurance</h4>
-                      <div className="amt tabular">{fmtGBP(deflate(b.buildingsInsurance, dBase, showReal))}</div>
-                      <p>Renters only need contents insurance. Owners legally/financially carry buildings cover (~£310/yr UK avg) &amp; annual safety checks.</p>
+                      <div className="amt tabular">{fmtGBP(b.buildingsInsurance)}</div>
+                      <p>Check whether buildings cover is already included in the service charge before adding a premium.</p>
                     </div>
                     <div className="overlooked-card">
                       <span className="overlooked-num">3</span>
                       <h4>Leasehold / Ground Rent / Ext.</h4>
                       <div className="amt tabular">
-                        {fmtGBP(deflate(b.leaseholdCharges + b.groundRent + b.leaseExtensionCosts, dBase, showReal))}
+                        {fmtGBP(b.leaseholdCharges + b.groundRent + b.leaseExtensionCosts)}
                       </div>
-                      <p>Service charges (avg £2,460/yr flats), ground rent, statutory lease extension premiums (marriage value ≤80y), or freehold estate fees.</p>
+                      <p>Includes enabled service or estate charges, ground rent and estimated extension costs.</p>
                     </div>
                     <div className="overlooked-card">
                       <span className="overlooked-num">4</span>
                       <h4>Big-Ticket CapEx Reserve</h4>
-                      <div className="amt tabular">{fmtGBP(deflate(b.capexReserve, dBase, showReal))}</div>
-                      <p>Lumpy depreciation separate from minor repairs: boiler (12 yr), kitchen (18 yr), bathroom (15 yr), windows (25 yr), roof (35 yr).</p>
+                      <div className="amt tabular">{fmtGBP(b.capexReserve)}</div>
+                      <p>Each enabled replacement cost is divided by its lifespan. The reserve rises with inflation.</p>
                     </div>
                     <div className="overlooked-card">
                       <span className="overlooked-num">5</span>
-                      <h4>{inputs.includeSellingCosts ? 'Selling Fees & Council/Tax' : 'Council Tax & CGT Drag'}</h4>
-                      <div className="amt tabular">
-                        {fmtGBP(deflate(b.exitSellingCosts + b.councilTaxDelta + b.totalRenterCgtDrag, dBase, showReal))}
-                      </div>
-                      <p>
-                        {inputs.includeSellingCosts
-                          ? `Exit estate agent (${inputs.estateAgentPct}% inc VAT) + legal/EPC, Council Tax band delta, and CGT advantage (0% primary home vs GIA).`
-                          : 'Add a Selling Event in Moving & Costs to include exit estate agent/legal fees. Also tracks Council Tax delta & CGT advantage.'}
-                      </p>
+                      <h4>Extra buying expenses</h4>
+                      <div className="amt tabular">{fmtGBP(b.buyingExtras)}</div>
+                      <p>Rent-only extras count towards renting. Investment gains already reflect estimated tax of {fmtGBP(b.totalBuyerCgtDrag)} for buying and {fmtGBP(b.totalRenterCgtDrag)} for renting.</p>
                     </div>
                   </div>
                 </div>
@@ -2193,7 +2080,7 @@ export default function App() {
                     <table className="heatmap">
                       <thead>
                         <tr>
-                          <th style={{ textAlign: 'left' }}>House Growth ↓ \ Inv. Return →</th>
+                          <th style={{ textAlign: 'left' }}>Nominal growth ↓ \ Inv. Return →</th>
                           {sensitivity.investValues.map((inv) => (
                             <th key={inv}>{inv.toFixed(1)}%</th>
                           ))}
@@ -2202,7 +2089,7 @@ export default function App() {
                       <tbody>
                         {sensitivity.growthValues.map((g, ri) => (
                           <tr key={g}>
-                            <th style={{ textAlign: 'left' }}>{fmtPct(g, g === 6.65 ? 2 : 1, true)}/yr</th>
+                            <th style={{ textAlign: 'left' }}>{fmtPct(g, 1, true)}/yr</th>
                             {sensitivity.cells[ri].map((val, ci) => {
                               const mag = Math.min(1, Math.abs(val) / 200000);
                               const bg =
@@ -2230,7 +2117,7 @@ export default function App() {
           )}
 
           <footer className="footer-note">
-            Historical house prices derived from Nationwide Building Society House Price Index annual averages (1975–2024 exact annual averages; 2025 ~£271,500 est. from Q1–Q4 2025). Tax rates reflect post-April 2025 England/NI SDLT, Scottish LBTT, and Welsh LTT bands. 100% client-side — your data never leaves your browser. Educational estimator only, not regulated financial advice.
+            Historical house prices derived from Nationwide Building Society House Price Index annual averages (1975–2025, mean of quarterly UK prices). Tax rates reflect post-April 2025 England/NI SDLT, Scottish LBTT, and Welsh LTT bands. 100% client-side — your data never leaves your browser. Educational estimator only, not regulated financial advice.
           </footer>
         </main>
       </div>

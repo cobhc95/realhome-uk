@@ -59,7 +59,7 @@ export function calculatePurchaseTax(
     } else if (buyerType === 'additional') {
       const surcharge = price >= 40000 ? price * 0.05 : 0;
       total = calcProgressive(price, stdBands) + surcharge;
-      breakdown = 'Standard bands + 5% additional property surcharge';
+      breakdown = surcharge ? 'Standard bands + 5% additional property surcharge' : 'Below surcharge threshold';
     } else {
       total = calcProgressive(price, stdBands);
       breakdown =
@@ -68,7 +68,7 @@ export function calculatePurchaseTax(
           : 'Standard rates (post-April 2025)';
     }
 
-    if (nonResidentSurcharge) {
+    if (nonResidentSurcharge && price >= 40000) {
       total += price * 0.02;
       breakdown += ' + 2% non-resident';
     }
@@ -93,14 +93,14 @@ export function calculatePurchaseTax(
     } else if (buyerType === 'additional') {
       const ads = price >= 40000 ? price * 0.08 : 0;
       total = calcProgressive(price, stdBands) + ads;
-      breakdown = 'Standard LBTT + 8% ADS surcharge';
+      breakdown = ads ? 'Standard LBTT + 8% ADS surcharge' : 'Below ADS threshold';
     } else {
       total = calcProgressive(price, stdBands);
       breakdown = 'Standard Scottish LBTT bands';
     }
   } else {
     taxName = 'LTT';
-    if (buyerType === 'additional') {
+    if (buyerType === 'additional' && price >= 40000) {
       total = calcProgressive(price, [
         { upTo: 180000, rate: 0.05 },
         { upTo: 250000, rate: 0.085 },
@@ -125,8 +125,10 @@ export function calculatePurchaseTax(
     }
   }
 
+  // Discard fractional pounds only after summing the bands and surcharges.
+  total = Math.floor(total + 1e-8);
   return {
-    total: Math.round(total),
+    total,
     taxName,
     effectiveRatePct: (total / price) * 100,
     breakdown,

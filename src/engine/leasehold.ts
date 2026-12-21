@@ -1,23 +1,9 @@
-/**
- * UK Leasehold Valuation, Relativity Curve & Statutory Lease Extension Engine
- *
- * Legal context (as of late 2026):
- * - Under the Leasehold Reform, Housing and Urban Development Act 1993 (Schedule 13),
- *   marriage value (50% of uplift) STILL applies when unexpired lease term <= 80 years.
- * - The Leasehold and Freehold Reform Act 2024 removed the 2-year ownership rule on 31 Jan 2025,
- *   but marriage-value abolition & fixed statutory rates still await commencement regulations.
- * - New long leases granted on/after 30 June 2022 have peppercorn (£0) ground rent (2022 Act);
- *   statutory lease extensions (+90 yrs for flats) also reduce ground rent to £0 (peppercorn).
- */
-
+// Illustrative England and Wales extension assumptions. See AUDIT.md.
 export type TenureType = 'freehold_house' | 'leasehold_flat' | 'leasehold_house';
 export type GroundRentMode = 'peppercorn' | 'fixed' | 'inflation' | 'doubling';
 export type LeaseExtensionStrategy = 'auto_82' | 'year_1' | 'custom_year' | 'never';
 
-/**
- * Standard UK relativity curve points (Unexpired Years -> % of Virtual Freehold Value).
- * Smoothly interpolated piecewise shape reflecting Upper Tribunal / Gerald Eve benchmark curves.
- */
+// Illustrative relativity assumptions, interpolated between anchors.
 const RELATIVITY_ANCHORS: Array<[number, number]> = [
   [125, 1.0],
   [110, 0.996],
@@ -64,7 +50,7 @@ export function getLeaseRelativity(yearsRemaining: number): number {
  * returns its implied "Virtual Freehold" value (what it would be worth on a 125+/990-yr lease).
  */
 export function getImpliedVirtualFreehold(marketValue: number, currentYears: number): number {
-  const rel = Math.max(0.05, getLeaseRelativity(currentYears));
+  const rel = Math.max(0.0001, getLeaseRelativity(currentYears));
   return marketValue / rel;
 }
 
@@ -110,7 +96,7 @@ export interface LeaseExtensionEstimate {
 /**
  * Statutory UK Lease Extension Estimator (Schedule 13, 1993 Act methodology).
  * Note: For flats, statutory extension adds +90 years and reduces ground rent to peppercorn (£0).
- * For leasehold houses, models equivalent long-term statutory extension/enfranchisement cost.
+ * A qualifying house extension adds 50 years without a premium. Rent continues.
  */
 export function estimateLeaseExtensionCost(params: {
   virtualFreeholdValue: number;
@@ -123,6 +109,7 @@ export function estimateLeaseExtensionCost(params: {
   defermentRate?: number; // standard Sportelli rate for flats = 5%
   groundRentCapRate?: number; // standard yield = 6%–7%
   isHouse?: boolean;
+  elapsedYears?: number;
 }): LeaseExtensionEstimate {
   const {
     virtualFreeholdValue,
@@ -135,33 +122,37 @@ export function estimateLeaseExtensionCost(params: {
     defermentRate = 0.05,
     groundRentCapRate = 0.065,
     isHouse = false,
+    elapsedYears = 0,
   } = params;
 
-  const T = Math.max(1, yearsRemaining);
+  const T = Math.max(0, yearsRemaining);
   const rel = getLeaseRelativity(T);
   const shortLeaseValue = virtualFreeholdValue * rel;
   const extendedYears = T + (isHouse ? 50 : 90);
   const extendedRel = getLeaseRelativity(extendedYears);
-  const valueAfterExtension = Math.max(shortLeaseValue, virtualFreeholdValue * Math.min(0.995, extendedRel));
+  const valueAfterExtension = virtualFreeholdValue * extendedRel;
 
   // 1. Capitalised Ground Rent (Present Value of remaining ground rent stream)
   let capGR = 0;
-  if (groundRentMode !== 'peppercorn' && currentGroundRent > 0) {
-    const capSteps = Math.min(125, Math.ceil(T));
-    for (let y = 0; y < capSteps; y++) {
-      const weight = y === capSteps - 1 ? Math.max(0, T - y) : 1;
-      const gr = getGroundRentAtYear(currentGroundRent, groundRentMode, y, inflationPct, doublingIntervalYears);
-      capGR += (gr * weight) / Math.pow(1 + groundRentCapRate, y + 1);
+  if (!isHouse && groundRentMode !== 'peppercorn' && currentGroundRent > 0) {
+    // Continue the original review calendar, including partial years at extension.
+    const interval = Math.max(5, doublingIntervalYears);
+    const phase = groundRentMode === 'doubling' ? elapsedYears % interval : elapsedYears % 1;
+    for (let y = 0; y < T; ) {
+      const next = Math.min(T, Math.floor(phase + y + 1e-9) + 1 - phase);
+      const gr = getGroundRentAtYear(currentGroundRent, groundRentMode, Math.floor(phase + y + 1e-9), inflationPct, interval);
+      capGR += gr * (next - y) / (1 + groundRentCapRate) ** next;
+      y = next;
     }
   }
 
   // 2. Reversionary Loss (Freeholder's reversion pushed out by +90/+50 years)
   const reversionValueNow = virtualFreeholdValue / Math.pow(1 + defermentRate, T);
   const reversionValueAfter = virtualFreeholdValue / Math.pow(1 + defermentRate, extendedYears);
-  const reversionLoss = Math.max(0, reversionValueNow - reversionValueAfter);
+  const reversionLoss = isHouse ? 0 : Math.max(0, reversionValueNow - reversionValueAfter);
 
   // 3. Marriage Value (50% share ONLY when unexpired term <= 80 years)
-  const marriageValueApplies = T <= 80;
+  const marriageValueApplies = !isHouse && T <= 80;
   let marriageValueTotal = 0;
   let marriageValueShare50 = 0;
   if (marriageValueApplies) {
@@ -206,6 +197,7 @@ export interface GroundRentRiskFlag {
 }
 
 export function assessLeaseholdRisks(params: {
+  isHouse?: boolean;
   propertyPrice: number;
   leaseYearsRemaining: number;
   groundRentAnnual: number;
@@ -215,7 +207,10 @@ export function assessLeaseholdRisks(params: {
   const flags: GroundRentRiskFlag[] = [];
   const { propertyPrice, leaseYearsRemaining, groundRentAnnual, groundRentMode, doublingIntervalYears } = params;
 
-  if (leaseYearsRemaining <= 80) {
+  if (params.isHouse) {
+    flags.push({ severity: 'warn', title: 'House extension',
+      detail: 'Original rent continues. Set a modern rent estimate for the added term in Leasehold Terms.' });
+  } else if (leaseYearsRemaining <= 80) {
     flags.push({
       severity: 'risk',
       title: 'Marriage value active (≤ 80 yrs)',
@@ -256,14 +251,11 @@ export function assessLeaseholdRisks(params: {
   return flags;
 }
 
-/**
- * Historical ONS/Land Registry flat vs house growth differential benchmark.
- * Over 2000–2025, flats averaged ~1%–1.2%/yr slower nominal growth than houses.
- */
+// Editable scenario assumption, not a measured national differential.
 export const FLAT_GROWTH_LAG_BENCHMARK_PCT = -1.0;
 
 export const FLAT_GROWTH_PRESETS = [
-  { label: 'Flat Lag (-1.0%)', delta: -1.0, hint: 'Land Registry long-term flat vs house gap' },
+  { label: 'Flat Lag (-1.0%)', delta: -1.0, hint: 'Illustrative annual difference' },
   { label: 'Severe (-2.0%)', delta: -2.0, hint: 'High service charge / cladding drag' },
   { label: 'Same as House', delta: 0, hint: 'No flat discount applied' },
 ];

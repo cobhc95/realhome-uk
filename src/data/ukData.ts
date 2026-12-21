@@ -1,10 +1,4 @@
-/**
- * Historical UK House Price Data (1975–2025)
- * Source: Nationwide Building Society House Price Index (annual averages of quarterly indices).
- * 2025 figure (~£271,500) is an annual average estimate from Nationwide Q1–Q4 2025 quarterly releases.
- * Cumulative ONS/BoE UK CPI inflation 1975–2025 averaged ~4.2%/yr compounded.
- */
-
+// Complete calendar years only. See AUDIT.md for workbook columns and CPI linking.
 export interface HistoricalPricePoint {
   year: number;
   price: number;
@@ -15,8 +9,8 @@ export interface HistoricalPricePoint {
 const RAW_PRICES: Array<[number, number, string?]> = [
   [1975, 10846, 'Post-1973 crash recovery'],
   [1976, 11866],
-  [1977, 12804],
-  [1978, 15262, 'Late-70s boom starts'],
+  [1977, 12805],
+  [1978, 15261, 'Late-70s boom starts'],
   [1979, 19830, 'Late-70s peak surge (+29.9%)'],
   [1980, 23288, 'Early-80s recession begins'],
   [1981, 23954],
@@ -24,15 +18,15 @@ const RAW_PRICES: Array<[number, number, string?]> = [
   [1983, 27623],
   [1984, 31076],
   [1985, 34378],
-  [1986, 37626],
+  [1986, 37627],
   [1987, 43164, 'Lawson Boom accelerates'],
   [1988, 51405, 'Credit deregulation boom'],
   [1989, 61514, 'Lawson Boom peak (pre-crash)'],
   [1990, 57683, '1990s crash begins (rates hit 15%)'],
   [1991, 54626, 'Deep recession & negative equity'],
   [1992, 51815, 'Black Wednesday / ERM crisis'],
-  [1993, 51210, 'Crash nears bottom'],
-  [1994, 51634, 'Flat recovery'],
+  [1993, 51211, 'Crash nears bottom'],
+  [1994, 51633, 'Flat recovery'],
   [1995, 51245, 'Double-dip trough'],
   [1996, 53394, 'Recovery begins'],
   [1997, 59199],
@@ -43,7 +37,7 @@ const RAW_PRICES: Array<[number, number, string?]> = [
   [2002, 106407, 'Double-digit credit surge'],
   [2003, 127246],
   [2004, 148658],
-  [2005, 156324],
+  [2005, 156325],
   [2006, 166470],
   [2007, 181364, 'Pre-GFC peak'],
   [2008, 168973, 'Global Financial Crisis'],
@@ -57,13 +51,13 @@ const RAW_PRICES: Array<[number, number, string?]> = [
   [2016, 203771, 'Brexit referendum'],
   [2017, 209935],
   [2018, 214163],
-  [2019, 215334, 'Pre-pandemic flat year'],
+  [2019, 215333, 'Pre-pandemic flat year'],
   [2020, 223050, 'COVID-19 & SDLT holiday'],
   [2021, 243750, 'Race for space boom'],
   [2022, 267388, 'Mini-Budget rate shock'],
   [2023, 259862, 'Higher mortgage rate pullback'],
   [2024, 265240, 'Modest rebound'],
-  [2025, 271500, 'Est. annual avg (Q1–Q4 2025)'],
+  [2025, 272378, 'Q1–Q4 annual average'],
 ];
 
 export const UK_HISTORICAL_PRICES: HistoricalPricePoint[] = RAW_PRICES.map(([year, price, note], idx) => {
@@ -80,7 +74,17 @@ export const HISTORICAL_YEARS_RETURNS: number[] = UK_HISTORICAL_PRICES
   .filter((p) => p.yoyPct !== null)
   .map((p) => p.year);
 
-export const UK_CPI_50YR_AVG_PCT = 4.2;
+// ONS JFDN monthly means linked at 1988 to D7BT annual CPI, 2015 = 100.
+export const ANNUAL_CPI = [
+  17.77862, 20.49214, 23.50271, 25.26732, 28.04474, 32.18096, 35.81894, 38.72891, 40.61315, 42.39611,
+  44.58351, 46.23121, 47.73683, 49.6, 52.2, 55.9, 60.1, 62.6, 64.2, 65.5,
+  67.2, 68.8, 70.1, 71.2, 72.1, 72.7, 73.6, 74.5, 75.5, 76.5,
+  78.1, 79.9, 81.8, 84.7, 86.6, 89.4, 93.4, 96.1, 98.5, 100.0,
+  100.0, 100.7, 103.4, 105.9, 107.8, 108.7, 111.6, 121.7, 130.5, 133.9,
+  138.4,
+];
+export const UK_CPI_50YR_AVG_PCT = ((ANNUAL_CPI[50] / ANNUAL_CPI[0]) ** (1 / 50) - 1) * 100;
+export const REAL_GROWTH_PRESET = Number(computeHistoricalStats().realCagr50Approx.toFixed(2));
 
 export function cagrBetweenYears(startYear: number, endYear: number): number {
   const start = UK_HISTORICAL_PRICES.find((p) => p.year === startYear);
@@ -186,7 +190,11 @@ export function computeRollingStats(horizonYears: number): RollingStats {
   }
   const sorted = [...entries].sort((a, b) => a.cagr - b.cagr);
   const n = sorted.length;
-  const pick = (p: number) => sorted[Math.min(n - 1, Math.max(0, Math.floor(p * n)))].cagr;
+  const pick = (p: number) => {
+    const index = (n - 1) * p;
+    const lower = sorted[Math.floor(index)].cagr;
+    return lower + (sorted[Math.ceil(index)].cagr - lower) * (index % 1);
+  };
 
   return {
     horizonYears,
@@ -199,16 +207,14 @@ export function computeRollingStats(horizonYears: number): RollingStats {
     maxCagr: sorted[n - 1].cagr,
     maxStartYear: sorted[n - 1].startYear,
     negativeNominalCount: sorted.filter((e) => e.cagr < 0).length,
-    belowInflationCount: sorted.filter((e) => e.cagr < UK_CPI_50YR_AVG_PCT).length,
+    belowInflationCount: entries.filter((_, i) =>
+      UK_HISTORICAL_PRICES[i + horizonYears].price / UK_HISTORICAL_PRICES[i].price <
+      ANNUAL_CPI[i + horizonYears] / ANNUAL_CPI[i]
+    ).length,
   };
 }
 
 export const UK_BENCHMARKS = {
-  avgPrice2025: 271500,
-  avgRentUK: 1415,
-  avgRentEngland: 1476,
-  avgRentLondon: 2351,
-  avgRentNorthWest: 982,
   avgConveyancingBuy: 2500,
   avgConveyancingSell: 1000,
   avgSurveyLevel2: 550,
@@ -218,22 +224,6 @@ export const UK_BENCHMARKS = {
   avgBuildingsInsurance: 310,
   avgLeaseholdServiceCharge: 2460,
   avgMortgageProductFee: 1199,
-  avgCouncilTaxBandD: 2392,
-  growthPresets: [
-    { label: '50-yr Avg', value: 6.65, hint: '1975–2025 nominal' },
-    { label: '30-yr Avg', value: 5.72, hint: '1995–2025 nominal' },
-    { label: '10-yr Avg', value: 3.42, hint: '2015–2025 nominal' },
-    { label: '20-yr Avg', value: 2.8, hint: '2005–2025 post-GFC' },
-    { label: 'Real (~2.3%)', value: 2.35, hint: '50-yr post-CPI avg' },
-    { label: 'Flat (0%)', value: 0, hint: 'Stagnant market' },
-    { label: 'Crash (-2%)', value: -2, hint: 'Sustained drop' },
-  ],
-  investmentPresets: [
-    { label: 'Cash ISA', value: 4.0 },
-    { label: 'Balanced 60/40', value: 6.5 },
-    { label: 'Global Equity', value: 8.5 },
-    { label: 'US / S&P 500', value: 9.5 },
-  ],
 };
 
 export interface CapexItem {
@@ -278,7 +268,7 @@ export const DEFAULT_EXTRA_BUYING_COSTS: HouseholdBillItem[] = [
 ];
 
 export const HISTORICAL_STRESS_TESTS = [
-  { id: '1989', startYear: 1989, label: '1989 Crash Entry', description: 'Bought at Lawson Boom peak before 5 yrs of declines' },
+  { id: '1989', startYear: 1989, label: '1989 Crash Entry', description: 'Bought at Lawson Boom peak before four annual declines' },
   { id: '2007', startYear: 2007, label: '2007 GFC Entry', description: 'Bought right before the 2008–09 credit crunch' },
   { id: '2016', startYear: 2016, label: '2016 Slow Era', description: 'Bought into post-Brexit flatness + 2022–23 rate spike' },
   { id: '1997', startYear: 1997, label: '1997 Boom Entry', description: 'Bought ahead of the millennium property super-cycle' },
@@ -368,7 +358,7 @@ export function getWindowReturns(startYear: number, endYear: number): number[] {
     .map((p) => p.yoyPct as number);
 }
 
-export function getHistoricalReturnSequence(startYear: number, horizonYears: number): number[] {
+export function getHistoricalReturnSequence(startYear: number, horizonYears: number, fallbackPct: number): number[] {
   const startIdx = UK_HISTORICAL_PRICES.findIndex((p) => p.year === startYear);
   const seq: number[] = [];
   for (let y = 1; y <= horizonYears; y++) {
@@ -376,8 +366,8 @@ export function getHistoricalReturnSequence(startYear: number, horizonYears: num
     if (idx > 0 && idx < UK_HISTORICAL_PRICES.length && UK_HISTORICAL_PRICES[idx].yoyPct !== null) {
       seq.push(UK_HISTORICAL_PRICES[idx].yoyPct as number);
     } else {
-      // After reaching 2025, continue with post-GFC muted 2.8% baseline
-      seq.push(2.8);
+      // Hold the chosen nominal baseline beyond the observed data.
+      seq.push(fallbackPct);
     }
   }
   return seq;

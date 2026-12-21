@@ -1,5 +1,6 @@
 export function fmtGBP(value: number, showSign = false): string {
-  const abs = Math.abs(Math.round(value));
+  const abs = Math.round(Math.abs(value));
+  if (abs === 0) return '£0';
   const formatted = new Intl.NumberFormat('en-GB', {
     style: 'currency',
     currency: 'GBP',
@@ -24,5 +25,5 @@ export function fmtPct(value: number, decimals = 1, showSign = false): string {
 }
 
 export function deflate(nominalValue: number, deflator: number, showReal: boolean): number {
-  return showReal ? nominalValue / Math.max(0.01, deflator) : nominalValue;
+  return showReal ? nominalValue / deflator : nominalValue;
 }

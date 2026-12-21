@@ -3,7 +3,7 @@ import { SlidersHorizontal, X } from 'lucide-react';
 import {
   DEFAULT_HOUSEHOLD_BILLS,
   HISTORICAL_WINDOW_PRESETS,
-  UK_BENCHMARKS,
+  REAL_GROWTH_PRESET,
   cagrBetweenYears,
 } from '../data/ukData';
 import {
@@ -15,6 +15,7 @@ import {
   getImpliedVirtualFreehold,
 } from '../engine/leasehold';
 import { BuyerType, UKNation, calculatePurchaseTax } from '../engine/taxes';
+import { customGrowthReturn } from '../engine/simulation';
 import { CalculatorInputs, InvestmentTaxMode, calcAnnualCapex } from '../engine/calculator';
 import { fmtGBP, fmtPct } from '../utils/format';
 
@@ -57,12 +58,13 @@ const FreeNumberInput: React.FC<{
   const commit = (raw: string) => {
     const cleaned = raw.replace(/[,£%\s]/g, '');
     if (cleaned === '' || cleaned === '-' || cleaned === '.' || cleaned === '-.') return;
-    const parsed = parseFloat(cleaned);
+    if (!/^-?(?:\d+\.?\d*|\.\d+)$/.test(cleaned)) return;
+    const parsed = Number(cleaned);
     if (!Number.isFinite(parsed)) return;
     let clamped = parsed;
     if (min !== undefined) clamped = Math.max(min, clamped);
     if (max !== undefined) clamped = Math.min(max, clamped);
-    onChange(clamped);
+    onChange(decimals === undefined ? clamped : Number(clamped.toFixed(decimals)));
   };
 
   return (
@@ -82,7 +84,6 @@ const FreeNumberInput: React.FC<{
           commit(e.target.value);
         }}
         onBlur={() => {
-          commit(draft);
           setFocused(false);
         }}
       />
@@ -227,9 +228,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   };
 
   const activeOverlookedCount = [
-    inputs.enableMortgageFees,
+    inputs.enableMortgageFees && inputs.depositPct < 100,
     inputs.enableInsurance,
-    inputs.enableLeasehold || isLeasehold,
+    inputs.enableLeasehold,
     inputs.enableCapex,
   ].filter(Boolean).length;
 
@@ -249,12 +250,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const updateExtraBuying = (id: string, patch: Partial<{ enabled: boolean; monthlyCost: number }>) => {
     const nextList = inputs.extraBuyingCosts.map((b) => (b.id === id ? { ...b, ...patch } : b));
-    const annualTotal = nextList.filter((b) => b.enabled).reduce((sum, b) => sum + b.monthlyCost, 0) * 12;
-    onChange({
-      extraBuyingCosts: nextList,
-      enableCouncilTaxDelta: annualTotal !== 0,
-      councilTaxDeltaAnnual: annualTotal,
-    });
+    onChange({ extraBuyingCosts: nextList });
   };
 
   return (
@@ -299,7 +295,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
             <HybridField
               label="Price (£k — e.g. 250)"
-              value={Number((inputs.propertyPrice / 1000).toFixed(2))}
+              value={inputs.propertyPrice / 1000}
               onChange={(k) => onChange({ propertyPrice: Math.max(10000, Math.round(k * 1000)) })}
               prefix="£"
               suffix="k"
@@ -308,7 +304,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               sliderStep={5}
               inputMin={10}
               inputMax={25000}
-              decimals={1}
+              decimals={3}
               rightBadge={
                 <span className="tabular" style={{ fontSize: 11, fontWeight: 700, color: 'var(--buy)' }}>
                   {fmtGBP(inputs.propertyPrice)}
@@ -330,14 +326,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   suffix="%"
                   min={0}
                   max={100}
-                  decimals={1}
+                  decimals={4}
                   compact
                 />
                 <FreeNumberInput
                   value={depositGBP}
                   onChange={(gbp) => {
                     const pct = inputs.propertyPrice > 0 ? (gbp / inputs.propertyPrice) * 100 : 0;
-                    onChange({ depositPct: Math.max(0, Math.min(100, Number(pct.toFixed(2)))) });
+                    onChange({ depositPct: Math.max(0, Math.min(100, pct)) });
                   }}
                   prefix="£"
                   min={0}
@@ -370,7 +366,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 >
                   <option value="ftb">FTB</option>
                   <option value="mover">Mover</option>
-                  <option value="additional">BTL</option>
+                  <option value="additional">Additional</option>
                 </select>
               </div>
               <NumField
@@ -406,8 +402,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
               />
             </div>
 
+            {inputs.nation === 'england_ni' && (
+              <label className="toggle-label">
+                <input type="checkbox" checked={inputs.nonResidentSurcharge}
+                  onChange={e => onChange({ nonResidentSurcharge: e.target.checked })} />
+                Apply non-resident SDLT surcharge
+              </label>
+            )}
+            {inputs.buyerType === 'additional' && <p className="field-hint">
+              Higher purchase tax only. Rental income and tax on selling the home are excluded.
+            </p>}
             <div className="deck-foot-line">
-              <span className="mini-pill tabular" style={{ fontSize: 11.5 }}>
+              <span className="mini-pill tabular" style={{ fontSize: 11.5 }} title={taxPreview.breakdown}>
                 {taxPreview.taxName}: {fmtGBP(taxPreview.total)}
               </span>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, color: 'var(--ink-secondary)' }}>
@@ -430,7 +436,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <div className="deck-card-head">
               <span className="deck-card-title">📈 Growth &amp; History</span>
               <span className="accordion-badge tabular">
-                {fmtPct(inputs.housePriceGrowthPct + (isFlat ? inputs.flatGrowthAdjustmentPct : 0), 2)}{' '}
+                {fmtPct(inputs.housePriceGrowthPct, 2)}{' '}
                 {inputs.housePriceGrowthMode === 'real' ? 'real' : 'nom'}
               </span>
             </div>
@@ -438,7 +444,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <div className="preset-row" style={{ gap: 5 }}>
               {HISTORICAL_WINDOW_PRESETS.map((p) => {
                 const isActive =
-                  inputs.historicalStartYear === p.startYear &&
+                  inputs.housePriceGrowthMode === 'nominal' && inputs.historicalStartYear === p.startYear &&
                   inputs.historicalEndYear === p.endYear &&
                   Math.abs(inputs.housePriceGrowthPct - p.cagrPct) < 0.05;
                 return (
@@ -520,24 +526,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <HybridField
               label={inputs.housePriceGrowthMode === 'real' ? 'Expected Real Growth / yr' : 'Expected Nominal Growth / yr'}
               value={inputs.housePriceGrowthPct}
-              onChange={(v) => onChange({ housePriceGrowthPct: Math.max(-20, Math.min(25, v)) })}
+              onChange={(v) => onChange({ housePriceGrowthPct: Math.max(-20, Math.min(35, v)) })}
               suffix="%"
               sliderMin={-4}
               sliderMax={10}
               sliderStep={0.1}
               inputMin={-20}
-              inputMax={25}
+              inputMax={35}
               decimals={2}
             />
 
             <div className="preset-row" style={{ gap: 5 }}>
               <button
                 type="button"
-                className={`preset-pill ${inputs.housePriceGrowthMode === 'real' && Math.abs(inputs.housePriceGrowthPct - 2.35) < 0.05 ? 'active' : ''}`}
+                className={`preset-pill ${inputs.housePriceGrowthMode === 'real' && Math.abs(inputs.housePriceGrowthPct - REAL_GROWTH_PRESET) < 0.005 ? 'active' : ''}`}
                 style={{ fontSize: 11.5, padding: '4px 8px' }}
-                onClick={() => onChange({ housePriceGrowthMode: 'real', housePriceGrowthPct: 2.35 })}
+                onClick={() => onChange({ housePriceGrowthMode: 'real', housePriceGrowthPct: REAL_GROWTH_PRESET })}
               >
-                Real 2.35%
+                Real {REAL_GROWTH_PRESET}%
               </button>
               <button
                 type="button"
@@ -622,15 +628,23 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <span className="field-label">Tax Drag</span>
                 <select
                   className="select-input compact"
-                  value={inputs.investmentTaxMode}
+                  disabled={inputs.opportunityMode === 'savings'}
+                  value={inputs.opportunityMode === 'savings' ? 'isa' : inputs.investmentTaxMode}
                   onChange={(e) => onChange({ investmentTaxMode: e.target.value as InvestmentTaxMode })}
                 >
-                  <option value="isa">ISA (0%)</option>
+                  <option value="isa">{inputs.opportunityMode === 'savings' ? 'Net yield' : 'ISA (0%)'}</option>
                   <option value="gia_basic">18% CGT</option>
                   <option value="gia_higher">24% CGT</option>
                 </select>
               </div>
             </div>
+            <p className="field-hint">
+              {inputs.opportunityMode === 'savings'
+                ? 'Enter your interest rate after any income tax.'
+                : inputs.investmentTaxMode === 'isa'
+                ? 'Tax-free scenario assumes sufficient shelter. ISA subscription limits are excluded.'
+                : 'One investor and one £3,000 exemption on liquidation. Dividends and tax band changes are excluded.'}
+            </p>
             {inputs.opportunityMode !== 'savings' && (
               <label className="toggle-label" style={{ fontWeight: 500, fontSize: 11.5, marginTop: 2 }}>
                 <input
@@ -638,7 +652,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   checked={inputs.enableStockCorrelation}
                   onChange={(e) => onChange({ enableStockCorrelation: e.target.checked })}
                 />
-                <span>Stocks dip in house crashes (realistic)</span>
+                <span>Link investment returns to housing shocks</span>
               </label>
             )}
           </div>
@@ -680,7 +694,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               />
             </div>
             <p className="field-hint">
-              UK ONS avg ~£1,415/mo · London ~£2,351 · NW ~£982
+              ONS Nov 2026 · UK £1,415/mo · London £2,351/mo
             </p>
           </div>
         </div>
@@ -720,11 +734,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
             >
               <span className="option-tile-label">🚚 Moving &amp; Costs</span>
               <strong className="option-tile-val tabular">
-                {fmtGBP(inputs.buyingConveyancing + inputs.surveyCost + inputs.removalsBuyCost + inputs.brokerFee)}
+                {fmtGBP(inputs.buyingConveyancing + inputs.surveyCost + inputs.removalsBuyCost + (inputs.depositPct < 100 ? inputs.brokerFee : 0))}
               </strong>
               <span className="option-tile-sub tabular">
                 {inputs.includeSellingCosts
-                  ? `+ Selling event${inputs.futureMovesCount > 0 ? ` (+${inputs.futureMovesCount})` : ''}`
+                  ? `+ Selling event${inputs.futureMovesCount > 0 ? ` (+${Math.min(inputs.horizonYears - 1, inputs.futureMovesCount)})` : ''}`
                   : 'Buying only (no sell event)'}
               </span>
             </button>
@@ -737,13 +751,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <span className="option-tile-label">🧾 Overlooked Costs</span>
               <strong className="option-tile-val tabular">{activeOverlookedCount} of 4 active</strong>
               <span className="option-tile-sub tabular">
-                CapEx reserve {fmtGBP(annualCapex)}/yr
+                CapEx reserve {fmtGBP(inputs.enableCapex ? annualCapex : 0)}/yr
               </span>
             </button>
 
             <button
               type="button"
-              className={`option-tile ${isLeasehold && inputs.leaseYearsRemaining <= 80 ? 'tile-risk' : isLeasehold ? 'tile-active' : ''}`}
+              className={`option-tile ${isFlat && inputs.leaseYearsRemaining <= 80 ? 'tile-risk' : isLeasehold ? 'tile-active' : ''}`}
               onClick={() => setOpenModal('leasehold')}
             >
               <span className="option-tile-label">🏢 Leasehold &amp; Extension</span>
@@ -864,8 +878,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         enabled: false,
                         monthlyCost: 0,
                       })),
-                      enableCouncilTaxDelta: false,
-                      councilTaxDeltaAnnual: 0,
                     });
                   }}
                 >
@@ -1051,7 +1063,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       style={{ fontSize: 12, padding: '6px 12px' }}
                       onClick={() => setMovingTab('buying')}
                     >
-                      🏠 Cost of Buying ({fmtGBP(inputs.buyingConveyancing + inputs.surveyCost + inputs.removalsBuyCost + inputs.brokerFee)})
+                      🏠 Cost of Buying ({fmtGBP(inputs.buyingConveyancing + inputs.surveyCost + inputs.removalsBuyCost + (inputs.depositPct < 100 ? inputs.brokerFee : 0))})
                     </button>
 
                     {inputs.includeSellingCosts ? (
@@ -1107,7 +1119,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         decimals={0}
                       />
                       <div className="info-banner tabular">
-                        <strong>Total one-off buying cost: {fmtGBP(inputs.buyingConveyancing + inputs.surveyCost + inputs.removalsBuyCost + inputs.brokerFee)}</strong>
+                        <strong>Total one-off buying cost: {fmtGBP(inputs.buyingConveyancing + inputs.surveyCost + inputs.removalsBuyCost + (inputs.depositPct < 100 ? inputs.brokerFee : 0))}</strong>
                         {!inputs.includeSellingCosts && (
                           <div style={{ marginTop: 4, fontSize: 11.5, color: 'var(--ink-secondary)' }}>
                             No selling event added — estate agent &amp; exit legal fees are <strong>£0</strong> unless you click <strong>+ Add Selling Event</strong> above.
@@ -1125,11 +1137,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       </div>
                       <div className="toggle-card enabled">
                         <div className="grid-2">
-                          <NumField label="Extra Moves Inside Horizon" value={inputs.futureMovesCount} onChange={(v) => onChange({ futureMovesCount: Math.max(0, Math.min(10, Math.round(v))) })} min={0} max={10} decimals={0} />
+                          <NumField label="Extra moves (max one per year before exit)" value={inputs.futureMovesCount} onChange={(v) => onChange({ futureMovesCount: Math.max(0, Math.min(10, Math.round(v))) })} min={0} max={10} decimals={0} />
                           <NumField label="ERC Penalty on Move %" value={inputs.ercPctOnMove} onChange={(v) => onChange({ ercPctOnMove: Math.max(0, Math.min(10, v)) })} suffix="%" decimals={2} />
                         </div>
                         <p className="field-hint">
-                          Exit selling fees apply once at the end of your timeframe (plus any extra moves entered above). Click <strong>×</strong> on the tab to remove selling costs entirely.
+                          {Math.min(inputs.futureMovesCount, inputs.horizonYears - 1)} extra moves fit this horizon. Each adds selling and repurchase fees, one removal and any selected ERC. Exit fees apply at the end. Click <strong>×</strong> on the tab to remove selling costs entirely.
                         </p>
                       </div>
                     </>
@@ -1150,7 +1162,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       <>
                         <div className="grid-2">
                           <NumField label="Product Fee" value={inputs.mortgageProductFee} onChange={(v) => onChange({ mortgageProductFee: Math.max(0, v) })} prefix="£" decimals={0} />
-                          <NumField label="Every (yrs)" value={inputs.remortgageEveryYears} onChange={(v) => onChange({ remortgageEveryYears: Math.max(1, Math.min(15, v)) })} suffix="yrs" decimals={0} />
+                          <NumField label="After first fix, then every (yrs)" value={inputs.remortgageEveryYears} onChange={(v) => onChange({ remortgageEveryYears: Math.max(1, Math.min(15, v)) })} suffix="yrs" decimals={0} />
                         </div>
                         <label className="toggle-label" style={{ fontWeight: 500, fontSize: 11.5 }}>
                           <input type="checkbox" checked={inputs.addProductFeeToLoan} onChange={(e) => onChange({ addProductFeeToLoan: e.target.checked })} />
@@ -1164,7 +1176,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     <div className="toggle-head">
                       <label className="toggle-label">
                         <input type="checkbox" checked={inputs.enableInsurance} onChange={(e) => onChange({ enableInsurance: e.target.checked })} />
-                        <span>2. Buildings Insurance (~£310/yr UK avg)</span>
+                        <span>2. Buildings Insurance (editable estimate)</span>
                       </label>
                     </div>
                     {inputs.enableInsurance && (
@@ -1172,14 +1184,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     )}
                   </div>
 
-                  <div className={`toggle-card ${inputs.enableLeasehold || isLeasehold ? 'enabled' : ''}`}>
+                  <div className={`toggle-card ${inputs.enableLeasehold ? 'enabled' : ''}`}>
                     <div className="toggle-head">
                       <label className="toggle-label">
-                        <input type="checkbox" checked={inputs.enableLeasehold || isLeasehold} onChange={(e) => onChange({ enableLeasehold: e.target.checked })} disabled={isLeasehold} />
+                        <input type="checkbox" checked={inputs.enableLeasehold} onChange={(e) => onChange({ enableLeasehold: e.target.checked })} />
                         <span>3. Leasehold / Freehold Estate Charge</span>
                       </label>
                     </div>
-                    {(inputs.enableLeasehold || isLeasehold) && (
+                    {(inputs.enableLeasehold) && (
                       <div className="grid-2">
                         <NumField label="Annual Charge" value={inputs.leaseholdAnnual} onChange={(v) => onChange({ leaseholdAnnual: Math.max(0, v) })} prefix="£" decimals={0} />
                         <NumField label="Annual Rise %" value={inputs.leaseholdGrowthPct} onChange={(v) => onChange({ leaseholdGrowthPct: v })} suffix="%" decimals={1} />
@@ -1212,7 +1224,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     )}
                   </div>
                   <p className="field-hint">
-                    Looking for extra lifestyle costs (commute, gardening, council tax difference)? Edit them anytime in the <strong>➕ Extra Buying Expenses</strong> panel directly under Fixed Household Bills on the left.
+                    Looking for extra lifestyle costs (commute, gardening, council tax difference)? Edit them anytime in the <strong>➕ Extra Expenses</strong> panel directly under Fixed Household Bills on the left.
                   </p>
                 </div>
               )}
@@ -1229,7 +1241,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     <div className="info-banner" style={{ fontSize: 12.5 }}>
                       <strong>✅ Freehold House selected.</strong> No lease length, ground rent, or lease extension costs apply. Select <strong>Leasehold Flat</strong> or <strong>Leasehold House</strong> above to configure leasehold terms.
                       <div style={{ marginTop: 6, fontSize: 11.5, color: 'var(--ink-secondary)' }}>
-                        Tip: If your freehold new-build has an estate management charge, turn on item 3 inside <strong>🧾 5 Overlooked Costs</strong>.
+                        Tip: If your freehold new-build has an estate management charge, turn on item 3 inside <strong>🧾 Overlooked Costs</strong>.
                       </div>
                     </div>
                   ) : (
@@ -1246,7 +1258,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         inputMax={999}
                         decimals={0}
                         rightBadge={
-                          inputs.leaseYearsRemaining <= 80 ? (
+                          isFlat && inputs.leaseYearsRemaining <= 80 ? (
                             <span className="mini-pill risk">≤80y Marriage Value!</span>
                           ) : undefined
                         }
@@ -1266,9 +1278,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       </div>
 
                       {inputs.leaseExtensionStrategy === 'custom_year' && (
-                        <NumField label="Extend in Year" value={inputs.leaseExtensionCustomYear} onChange={(v) => onChange({ leaseExtensionCustomYear: Math.max(1, Math.min(inputs.horizonYears, Math.round(v))) })} suffix="yr" decimals={0} />
+                        <NumField label="Extend in Year" value={inputs.leaseExtensionCustomYear} onChange={(v) => onChange({ leaseExtensionCustomYear: Math.max(1, Math.min(40, Math.round(v))) })} suffix="yr" decimals={0} />
                       )}
 
+                      {!isFlat && <NumField label="Modern rent per year after original expiry (today’s £)"
+                        value={inputs.modernGroundRentAnnual} prefix="£" decimals={0}
+                        onChange={v => onChange({ modernGroundRentAnnual: v })} />}
+                      <label className="toggle-label">
+                        <input type="checkbox" checked={inputs.enableLeasehold}
+                          onChange={e => onChange({ enableLeasehold: e.target.checked })} />
+                        Include service charge
+                      </label>
                       <div className="grid-2">
                         <NumField label="Service Charge / yr" value={inputs.leaseholdAnnual} onChange={(v) => onChange({ leaseholdAnnual: Math.max(0, v), enableLeasehold: true })} prefix="£" decimals={0} />
                         <NumField label="Service Charge Rise %" value={inputs.leaseholdGrowthPct} onChange={(v) => onChange({ leaseholdGrowthPct: v })} suffix="%" decimals={1} />
@@ -1296,7 +1316,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       {isFlat && (
                         <div className="field">
                           <HybridField
-                            label="Flat vs House Growth Lag"
+                            label="Flat adjustment to nominal growth (percentage points)"
                             value={inputs.flatGrowthAdjustmentPct}
                             onChange={(v) => onChange({ flatGrowthAdjustmentPct: Math.max(-10, Math.min(10, v)) })}
                             suffix="%"
@@ -1319,7 +1339,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
                       {extToday && (
                         <div className="info-banner tabular">
-                          <strong>Estimated extension cost today: {fmtGBP(extToday.totalExtensionCost)}</strong> ({extToday.marriageValueApplies ? `incl. ${fmtGBP(extToday.marriageValueShare50)} 50% marriage value` : '£0 marriage value above 80 yrs'}).
+                          <strong>Estimated extension cost today: {fmtGBP(extToday.totalExtensionCost)}</strong> ({!isFlat ? 'fees only, ground rent continues' : extToday.marriageValueApplies ? `incl. ${fmtGBP(extToday.marriageValueShare50)} 50% marriage value` : '£0 marriage value above 80 yrs'}).
                         </div>
                       )}
                     </>
@@ -1340,18 +1360,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   {inputs.simulationMode === 'historical' ? (
                     <label className="toggle-label" style={{ fontWeight: 500, fontSize: 12 }}>
                       <input type="checkbox" checked={inputs.bootstrapFromSelectedWindow} onChange={(e) => onChange({ bootstrapFromSelectedWindow: e.target.checked })} />
-                      <span>Sample crash volatility from {inputs.historicalStartYear}–{inputs.historicalEndYear} only (unchecked = full 50-yr crash risk including 1990 &amp; 2008).</span>
+                      <span>Sample crash volatility from {inputs.historicalStartYear}–{inputs.historicalEndYear} only. Otherwise use all 50 years. Two-year blocks are centred on your nominal growth assumption. A single observed year produces no housing volatility.</span>
                     </label>
                   ) : (
                     <div className="toggle-card enabled">
                       <div className="grid-2">
                         <NumField label="Crash Year Chance %" value={inputs.customCrashProbPct} onChange={(v) => onChange({ customCrashProbPct: Math.max(0, Math.min(80, v)) })} suffix="%" />
                         <NumField label="Crash Avg Drop %" value={inputs.customCrashReturnPct} onChange={(v) => onChange({ customCrashReturnPct: Math.min(0, Math.max(-40, v)) })} suffix="%" decimals={1} />
-                        <NumField label="Flat Year Chance %" value={inputs.customFlatProbPct} onChange={(v) => onChange({ customFlatProbPct: Math.max(0, Math.min(80, v)) })} suffix="%" />
+                        <NumField label="Flat Year Chance %" value={inputs.customFlatProbPct} onChange={(v) => onChange({ customFlatProbPct: Math.max(0, Math.min(80, 95 - inputs.customCrashProbPct, v)) })} suffix="%" />
                         <NumField label="Flat Avg Return %" value={inputs.customFlatReturnPct} onChange={(v) => onChange({ customFlatReturnPct: v })} suffix="%" decimals={1} />
                       </div>
                       <p className="field-hint">
-                        Growth years ({Math.max(0, 100 - inputs.customCrashProbPct - inputs.customFlatProbPct)}%) auto-calibrate so the weighted average matches {fmtPct(inputs.housePriceGrowthPct, 2)}/yr.
+                        Remaining {fmtPct(100 - inputs.customCrashProbPct - inputs.customFlatProbPct)} of years use {fmtPct(customGrowthReturn(inputs), 2)} nominal growth. At least 5% of years are reserved for this outcome. Returns are limited to −80% through +100%, so extreme combinations can miss the target.
                       </p>
                     </div>
                   )}
