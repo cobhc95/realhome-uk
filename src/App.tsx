@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import {
   DEFAULT_CAPEX_ITEMS,
+  DEFAULT_EXTRA_BUYING_COSTS,
   DEFAULT_HOUSEHOLD_BILLS,
   HISTORICAL_WINDOW_PRESETS,
   UK_BENCHMARKS,
@@ -137,6 +138,7 @@ const DEFAULT_INPUTS: CalculatorInputs = {
   partnerASharePct: 50,
 
   householdBills: DEFAULT_HOUSEHOLD_BILLS,
+  extraBuyingCosts: DEFAULT_EXTRA_BUYING_COSTS,
 };
 
 function loadInitialInputs(): CalculatorInputs {
@@ -149,6 +151,7 @@ function loadInitialInputs(): CalculatorInputs {
       ...parsed,
       capexItems: Array.isArray(parsed.capexItems) ? parsed.capexItems : DEFAULT_CAPEX_ITEMS,
       householdBills: Array.isArray(parsed.householdBills) ? parsed.householdBills : DEFAULT_HOUSEHOLD_BILLS,
+      extraBuyingCosts: Array.isArray(parsed.extraBuyingCosts) ? parsed.extraBuyingCosts : DEFAULT_EXTRA_BUYING_COSTS,
     };
   } catch {
     return DEFAULT_INPUTS;
@@ -981,7 +984,7 @@ export default function App() {
                         )}
                         {yr1CouncilDeltaMo > 0 && (
                           <div className="partner-line">
-                            <span>🧾 Council Tax Delta</span>
+                            <span>➕ Extra Buying Expenses</span>
                             <span>{fmtGBP(yr1CouncilDeltaMo * p.share)}/mo</span>
                           </div>
                         )}

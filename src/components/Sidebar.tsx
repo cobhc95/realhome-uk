@@ -230,16 +230,29 @@ export const Sidebar: React.FC<SidebarProps> = ({
     inputs.enableInsurance,
     inputs.enableLeasehold || isLeasehold,
     inputs.enableCapex,
-    inputs.enableCouncilTaxDelta,
   ].filter(Boolean).length;
 
   const totalBillsMonthly = inputs.householdBills
     .filter((b) => b.enabled)
     .reduce((sum, b) => sum + b.monthlyCost, 0);
 
+  const totalExtraBuyingMonthly = inputs.extraBuyingCosts
+    .filter((b) => b.enabled)
+    .reduce((sum, b) => sum + b.monthlyCost, 0);
+
   const updateBill = (id: string, patch: Partial<{ enabled: boolean; monthlyCost: number }>) => {
     onChange({
       householdBills: inputs.householdBills.map((b) => (b.id === id ? { ...b, ...patch } : b)),
+    });
+  };
+
+  const updateExtraBuying = (id: string, patch: Partial<{ enabled: boolean; monthlyCost: number }>) => {
+    const nextList = inputs.extraBuyingCosts.map((b) => (b.id === id ? { ...b, ...patch } : b));
+    const annualTotal = nextList.filter((b) => b.enabled).reduce((sum, b) => sum + b.monthlyCost, 0) * 12;
+    onChange({
+      extraBuyingCosts: nextList,
+      enableCouncilTaxDelta: annualTotal > 0,
+      councilTaxDeltaAnnual: annualTotal,
     });
   };
 
@@ -691,8 +704,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
               className="option-tile"
               onClick={() => setOpenModal('overlooked')}
             >
-              <span className="option-tile-label">🧾 5 Overlooked Costs</span>
-              <strong className="option-tile-val tabular">{activeOverlookedCount} of 5 active</strong>
+              <span className="option-tile-label">🧾 Overlooked Costs</span>
+              <strong className="option-tile-val tabular">{activeOverlookedCount} of 4 active</strong>
               <span className="option-tile-sub tabular">
                 CapEx reserve {fmtGBP(annualCapex)}/yr
               </span>
@@ -790,6 +803,67 @@ export const Sidebar: React.FC<SidebarProps> = ({
             Applies equally whether buying or renting — added to monthly budget &amp; partner split without skewing Buy vs Rent.
           </p>
         </div>
+
+        {/* ROW 5: Extra Expenses (Buying vs Renting Only) */}
+        <div className="deck-card">
+          <div className="deck-card-head">
+            <span className="deck-card-title">➕ Extra Buying Expenses (vs Renting)</span>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+              <span className={`mini-pill tabular ${totalExtraBuyingMonthly > 0 ? 'risk' : ''}`} style={{ fontSize: 11.5 }}>
+                +{fmtGBP(totalExtraBuyingMonthly)}/mo
+              </span>
+              {totalExtraBuyingMonthly > 0 && (
+                <button
+                  type="button"
+                  className="preset-pill"
+                  style={{ fontSize: 10.5, padding: '2px 7px' }}
+                  onClick={() =>
+                    onChange({
+                      extraBuyingCosts: inputs.extraBuyingCosts.map((b) => ({ ...b, enabled: false })),
+                      enableCouncilTaxDelta: false,
+                      councilTaxDeltaAnnual: 0,
+                    })
+                  }
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="bills-grid">
+            {inputs.extraBuyingCosts.map((item) => (
+              <div
+                key={item.id}
+                className={`bill-row ${item.enabled ? 'enabled' : ''}`}
+              >
+                <label className="bill-check">
+                  <input
+                    type="checkbox"
+                    checked={item.enabled}
+                    onChange={(e) => updateExtraBuying(item.id, { enabled: e.target.checked })}
+                  />
+                  <span>
+                    {item.emoji} {item.label}
+                  </span>
+                </label>
+                <div style={{ width: 82, flexShrink: 0 }}>
+                  <FreeNumberInput
+                    value={item.monthlyCost}
+                    onChange={(v) => updateExtraBuying(item.id, { monthlyCost: Math.max(0, v) })}
+                    prefix="£"
+                    min={0}
+                    decimals={0}
+                    compact
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+          <p className="field-hint">
+            Only tick extra costs you pay when <strong>buying instead of renting</strong> (e.g. further commute, gardening, higher council band). Included in Buy vs Rent.
+          </p>
+        </div>
       </section>
 
       {/* Clean Modal Drawers for Advanced Settings */}
@@ -801,7 +875,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <SlidersHorizontal size={16} style={{ verticalAlign: '-3px', marginRight: 7 }} />
                 {openModal === 'maintenance' && '🔧 Maintenance Rate'}
                 {openModal === 'moving' && '🚚 Buying & Optional Selling Costs'}
-                {openModal === 'overlooked' && '🧾 5 Overlooked Ownership Costs'}
+                {openModal === 'overlooked' && '🧾 Overlooked Ownership Costs'}
                 {openModal === 'leasehold' && '🏢 Leasehold Terms & Extension'}
                 {openModal === 'odds' && '🎲 Crash / Volatility Probability Model'}
               </h3>
@@ -1039,18 +1113,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       </div>
                     )}
                   </div>
-
-                  <div className={`toggle-card ${inputs.enableCouncilTaxDelta ? 'enabled' : ''}`}>
-                    <div className="toggle-head">
-                      <label className="toggle-label">
-                        <input type="checkbox" checked={inputs.enableCouncilTaxDelta} onChange={(e) => onChange({ enableCouncilTaxDelta: e.target.checked })} />
-                        <span>5. Council Tax / Utility Delta vs Rental</span>
-                      </label>
-                    </div>
-                    {inputs.enableCouncilTaxDelta && (
-                      <NumField label="Extra Annual Cost" value={inputs.councilTaxDeltaAnnual} onChange={(v) => onChange({ councilTaxDeltaAnnual: Math.max(0, v) })} prefix="£" decimals={0} />
-                    )}
-                  </div>
+                  <p className="field-hint">
+                    Looking for extra lifestyle costs (commute, gardening, council tax difference)? Edit them anytime in the <strong>➕ Extra Buying Expenses</strong> panel directly under Fixed Household Bills on the left.
+                  </p>
                 </div>
               )}
 

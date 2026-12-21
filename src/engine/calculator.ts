@@ -113,6 +113,9 @@ export interface CalculatorInputs {
 
   // Fixed household bills (same whether buying or renting — added to budget & split, never skews Buy vs Rent)
   householdBills: HouseholdBillItem[];
+
+  // Extra monthly costs ONLY when buying vs renting (e.g. extra commute, gardening, higher council band)
+  extraBuyingCosts: HouseholdBillItem[];
 }
 
 export interface YearlySnapshot {

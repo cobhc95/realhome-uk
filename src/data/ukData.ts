@@ -269,6 +269,14 @@ export const DEFAULT_HOUSEHOLD_BILLS: HouseholdBillItem[] = [
   { id: 'other', emoji: '📦', label: 'Other Bills', monthlyCost: 50, enabled: false },
 ];
 
+export const DEFAULT_EXTRA_BUYING_COSTS: HouseholdBillItem[] = [
+  { id: 'commute', emoji: '🚆', label: 'Extra Commute', monthlyCost: 100, enabled: false },
+  { id: 'gardening', emoji: '🌿', label: 'Gardening / Upkeep', monthlyCost: 40, enabled: false },
+  { id: 'council_diff', emoji: '🏛️', label: 'Council Tax Diff', monthlyCost: 40, enabled: false },
+  { id: 'energy_diff', emoji: '⚡', label: 'Extra Utilities', monthlyCost: 50, enabled: false },
+  { id: 'other_extra', emoji: '➕', label: 'Other Extra', monthlyCost: 50, enabled: false },
+];
+
 export const HISTORICAL_STRESS_TESTS = [
   { id: '1989', startYear: 1989, label: '1989 Crash Entry', description: 'Bought at Lawson Boom peak before 5 yrs of declines' },
   { id: '2007', startYear: 2007, label: '2007 GFC Entry', description: 'Bought right before the 2008–09 credit crunch' },
