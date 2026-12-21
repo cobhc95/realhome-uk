@@ -1000,11 +1000,31 @@ export default function App() {
                           <td>
                             <span className="pie-dot" style={{ background: s.color }} />
                             {s.label}
+                            {s.oneOff && (
+                              <span
+                                style={{
+                                  marginLeft: 6,
+                                  fontSize: 9.5,
+                                  fontWeight: 700,
+                                  padding: '1px 5px',
+                                  borderRadius: 99,
+                                  background: 'var(--surface-muted)',
+                                  color: 'var(--ink-muted)',
+                                }}
+                                title="One-off transaction cost (shown spread over your years owned for comparison only)"
+                              >
+                                one-off
+                              </span>
+                            )}
                           </td>
                           <td style={{ color: '#5a6475' }}>{pct.toFixed(1)}%</td>
-                          <td><strong>{fmtGBP(perYr)}/yr</strong></td>
-                          <td>{fmtGBP(perMo)}/mo</td>
-                          <td style={{ color: '#5a6475' }}>{fmtGBP(s.value)}</td>
+                          <td style={s.oneOff ? { color: '#6c7686' } : undefined}>
+                            {s.oneOff ? `~${fmtGBP(perYr)}/yr*` : <strong>{fmtGBP(perYr)}/yr</strong>}
+                          </td>
+                          <td style={s.oneOff ? { color: '#6c7686' } : undefined}>
+                            {s.oneOff ? `~${fmtGBP(perMo)}/mo*` : `${fmtGBP(perMo)}/mo`}
+                          </td>
+                          <td>{s.oneOff ? <strong>{fmtGBP(s.value)}</strong> : <span style={{ color: '#5a6475' }}>{fmtGBP(s.value)}</span>}</td>
                         </tr>
                       );
                     })}
@@ -1017,6 +1037,9 @@ export default function App() {
                     </tr>
                   </tbody>
                 </table>
+                <p className="field-hint" style={{ marginTop: 6 }}>
+                  * Items tagged <strong>one-off</strong> (stamp duty, moving/legal/selling fees, lease extension) are <strong>NOT paid monthly</strong> — they are charged only once on buy/sell (plus any extra moves). Their per-year/per-month columns simply average the lump sum across your {inputs.horizonYears} years owned for easy comparison.
+                </p>
               </div>
             </div>
           </section>
@@ -1048,17 +1071,19 @@ export default function App() {
                 <History size={15} />
                 <span>50-Yr History</span>
               </button>
-              <button
-                type="button"
-                className={`tab-btn ${activeTab === 'leasehold' ? 'active' : ''}`}
-                onClick={() => setActiveTab('leasehold')}
-              >
-                <Building2 size={15} />
-                <span>Leasehold</span>
-                {isLeasehold && inputs.leaseYearsRemaining <= 80 && (
-                  <span className="mini-pill risk" style={{ fontSize: 9, padding: '1px 5px' }}>≤80y</span>
-                )}
-              </button>
+              {isLeasehold && (
+                <button
+                  type="button"
+                  className={`tab-btn ${activeTab === 'leasehold' ? 'active' : ''}`}
+                  onClick={() => setActiveTab('leasehold')}
+                >
+                  <Building2 size={15} />
+                  <span>Leasehold</span>
+                  {inputs.leaseYearsRemaining <= 80 && (
+                    <span className="mini-pill risk" style={{ fontSize: 9, padding: '1px 5px' }}>≤80y</span>
+                  )}
+                </button>
+              )}
               <button
                 type="button"
                 className={`tab-btn ${activeTab === 'ledger' ? 'active' : ''}`}

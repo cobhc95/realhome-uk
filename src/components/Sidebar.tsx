@@ -983,93 +983,104 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     <button type="button" style={{ flex: 1 }} className={inputs.tenure === 'leasehold_house' ? 'active' : ''} onClick={() => onChangeTenure('leasehold_house')}>Leasehold House</button>
                   </div>
 
-                  <HybridField
-                    label="Years Remaining on Lease"
-                    value={inputs.leaseYearsRemaining}
-                    onChange={(v) => onChange({ leaseYearsRemaining: Math.max(5, Math.min(999, v)) })}
-                    suffix="yrs"
-                    sliderMin={40}
-                    sliderMax={150}
-                    sliderStep={1}
-                    inputMin={5}
-                    inputMax={999}
-                    decimals={0}
-                    rightBadge={
-                      inputs.leaseYearsRemaining <= 80 ? (
-                        <span className="mini-pill risk">≤80y Marriage Value!</span>
-                      ) : undefined
-                    }
-                  />
-
-                  <div className="grid-2">
-                    <div className="field">
-                      <span className="field-label">Extension Strategy</span>
-                      <select className="select-input compact" value={inputs.leaseExtensionStrategy} onChange={(e) => onChange({ leaseExtensionStrategy: e.target.value as LeaseExtensionStrategy })}>
-                        <option value="auto_82">Auto-extend at 82 yrs</option>
-                        <option value="year_1">Extend in Year 1</option>
-                        <option value="custom_year">Custom year</option>
-                        <option value="never">Never extend</option>
-                      </select>
-                    </div>
-                    <NumField label="Legal & Val. Fees" value={inputs.leaseExtensionProfFees} onChange={(v) => onChange({ leaseExtensionProfFees: Math.max(0, v) })} prefix="£" decimals={0} />
-                  </div>
-
-                  {inputs.leaseExtensionStrategy === 'custom_year' && (
-                    <NumField label="Extend in Year" value={inputs.leaseExtensionCustomYear} onChange={(v) => onChange({ leaseExtensionCustomYear: Math.max(1, Math.min(inputs.horizonYears, Math.round(v))) })} suffix="yr" decimals={0} />
-                  )}
-
-                  <div className="grid-2">
-                    <NumField label="Service Charge / yr" value={inputs.leaseholdAnnual} onChange={(v) => onChange({ leaseholdAnnual: Math.max(0, v), enableLeasehold: true })} prefix="£" decimals={0} />
-                    <NumField label="Service Charge Rise %" value={inputs.leaseholdGrowthPct} onChange={(v) => onChange({ leaseholdGrowthPct: v })} suffix="%" decimals={1} />
-                  </div>
-
-                  <div className="grid-2">
-                    <div className="field">
-                      <span className="field-label">Ground Rent Type</span>
-                      <select className="select-input compact" value={inputs.groundRentMode} onChange={(e) => onChange({ groundRentMode: e.target.value as GroundRentMode })}>
-                        <option value="peppercorn">Peppercorn (£0)</option>
-                        <option value="fixed">Fixed £/yr</option>
-                        <option value="inflation">RPI / Inflation</option>
-                        <option value="doubling">Doubling clause</option>
-                      </select>
-                    </div>
-                    {inputs.groundRentMode !== 'peppercorn' && (
-                      <NumField label="Ground Rent / yr" value={inputs.groundRentAnnual} onChange={(v) => onChange({ groundRentAnnual: Math.max(0, v) })} prefix="£" decimals={0} />
-                    )}
-                  </div>
-
-                  {inputs.groundRentMode === 'doubling' && (
-                    <NumField label="Doubles Every (Years)" value={inputs.groundRentDoublingYears} onChange={(v) => onChange({ groundRentDoublingYears: Math.max(5, Math.min(50, Math.round(v))) })} suffix="yrs" decimals={0} />
-                  )}
-
-                  {isFlat && (
-                    <div className="field">
-                      <HybridField
-                        label="Flat vs House Growth Lag"
-                        value={inputs.flatGrowthAdjustmentPct}
-                        onChange={(v) => onChange({ flatGrowthAdjustmentPct: Math.max(-10, Math.min(10, v)) })}
-                        suffix="%"
-                        sliderMin={-4}
-                        sliderMax={2}
-                        sliderStep={0.1}
-                        inputMin={-10}
-                        inputMax={10}
-                        decimals={2}
-                      />
-                      <div className="preset-row">
-                        {FLAT_GROWTH_PRESETS.map((fp) => (
-                          <button key={fp.label} type="button" className={`preset-pill ${Math.abs(inputs.flatGrowthAdjustmentPct - fp.delta) < 0.05 ? 'active' : ''}`} onClick={() => onChange({ flatGrowthAdjustmentPct: fp.delta })}>
-                            {fp.label}
-                          </button>
-                        ))}
+                  {!isLeasehold ? (
+                    <div className="info-banner" style={{ fontSize: 12.5 }}>
+                      <strong>✅ Freehold House selected.</strong> No lease length, ground rent, or lease extension costs apply. Select <strong>Leasehold Flat</strong> or <strong>Leasehold House</strong> above to configure leasehold terms.
+                      <div style={{ marginTop: 6, fontSize: 11.5, color: '#5a6475' }}>
+                        Tip: If your freehold new-build has an estate management charge, turn on item 3 inside <strong>🧾 5 Overlooked Costs</strong>.
                       </div>
                     </div>
-                  )}
+                  ) : (
+                    <>
+                      <HybridField
+                        label="Years Remaining on Lease"
+                        value={inputs.leaseYearsRemaining}
+                        onChange={(v) => onChange({ leaseYearsRemaining: Math.max(5, Math.min(999, v)) })}
+                        suffix="yrs"
+                        sliderMin={40}
+                        sliderMax={150}
+                        sliderStep={1}
+                        inputMin={5}
+                        inputMax={999}
+                        decimals={0}
+                        rightBadge={
+                          inputs.leaseYearsRemaining <= 80 ? (
+                            <span className="mini-pill risk">≤80y Marriage Value!</span>
+                          ) : undefined
+                        }
+                      />
 
-                  {extToday && (
-                    <div className="info-banner tabular">
-                      <strong>Estimated extension cost today: {fmtGBP(extToday.totalExtensionCost)}</strong> ({extToday.marriageValueApplies ? `incl. ${fmtGBP(extToday.marriageValueShare50)} 50% marriage value` : '£0 marriage value above 80 yrs'}).
-                    </div>
+                      <div className="grid-2">
+                        <div className="field">
+                          <span className="field-label">Extension Strategy</span>
+                          <select className="select-input compact" value={inputs.leaseExtensionStrategy} onChange={(e) => onChange({ leaseExtensionStrategy: e.target.value as LeaseExtensionStrategy })}>
+                            <option value="auto_82">Auto-extend at 82 yrs</option>
+                            <option value="year_1">Extend in Year 1</option>
+                            <option value="custom_year">Custom year</option>
+                            <option value="never">Never extend</option>
+                          </select>
+                        </div>
+                        <NumField label="Legal & Val. Fees" value={inputs.leaseExtensionProfFees} onChange={(v) => onChange({ leaseExtensionProfFees: Math.max(0, v) })} prefix="£" decimals={0} />
+                      </div>
+
+                      {inputs.leaseExtensionStrategy === 'custom_year' && (
+                        <NumField label="Extend in Year" value={inputs.leaseExtensionCustomYear} onChange={(v) => onChange({ leaseExtensionCustomYear: Math.max(1, Math.min(inputs.horizonYears, Math.round(v))) })} suffix="yr" decimals={0} />
+                      )}
+
+                      <div className="grid-2">
+                        <NumField label="Service Charge / yr" value={inputs.leaseholdAnnual} onChange={(v) => onChange({ leaseholdAnnual: Math.max(0, v), enableLeasehold: true })} prefix="£" decimals={0} />
+                        <NumField label="Service Charge Rise %" value={inputs.leaseholdGrowthPct} onChange={(v) => onChange({ leaseholdGrowthPct: v })} suffix="%" decimals={1} />
+                      </div>
+
+                      <div className="grid-2">
+                        <div className="field">
+                          <span className="field-label">Ground Rent Type</span>
+                          <select className="select-input compact" value={inputs.groundRentMode} onChange={(e) => onChange({ groundRentMode: e.target.value as GroundRentMode })}>
+                            <option value="peppercorn">Peppercorn (£0)</option>
+                            <option value="fixed">Fixed £/yr</option>
+                            <option value="inflation">RPI / Inflation</option>
+                            <option value="doubling">Doubling clause</option>
+                          </select>
+                        </div>
+                        {inputs.groundRentMode !== 'peppercorn' && (
+                          <NumField label="Ground Rent / yr" value={inputs.groundRentAnnual} onChange={(v) => onChange({ groundRentAnnual: Math.max(0, v) })} prefix="£" decimals={0} />
+                        )}
+                      </div>
+
+                      {inputs.groundRentMode === 'doubling' && (
+                        <NumField label="Doubles Every (Years)" value={inputs.groundRentDoublingYears} onChange={(v) => onChange({ groundRentDoublingYears: Math.max(5, Math.min(50, Math.round(v))) })} suffix="yrs" decimals={0} />
+                      )}
+
+                      {isFlat && (
+                        <div className="field">
+                          <HybridField
+                            label="Flat vs House Growth Lag"
+                            value={inputs.flatGrowthAdjustmentPct}
+                            onChange={(v) => onChange({ flatGrowthAdjustmentPct: Math.max(-10, Math.min(10, v)) })}
+                            suffix="%"
+                            sliderMin={-4}
+                            sliderMax={2}
+                            sliderStep={0.1}
+                            inputMin={-10}
+                            inputMax={10}
+                            decimals={2}
+                          />
+                          <div className="preset-row">
+                            {FLAT_GROWTH_PRESETS.map((fp) => (
+                              <button key={fp.label} type="button" className={`preset-pill ${Math.abs(inputs.flatGrowthAdjustmentPct - fp.delta) < 0.05 ? 'active' : ''}`} onClick={() => onChange({ flatGrowthAdjustmentPct: fp.delta })}>
+                                {fp.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {extToday && (
+                        <div className="info-banner tabular">
+                          <strong>Estimated extension cost today: {fmtGBP(extToday.totalExtensionCost)}</strong> ({extToday.marriageValueApplies ? `incl. ${fmtGBP(extToday.marriageValueShare50)} 50% marriage value` : '£0 marriage value above 80 yrs'}).
+                        </div>
+                      )}
+                    </>
                   )}
                 </div>
               )}

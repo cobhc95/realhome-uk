@@ -291,6 +291,7 @@ export interface PieSliceItem {
   label: string;
   value: number;
   color: string;
+  oneOff?: boolean;
 }
 
 export function buildCostPieSlices(baseCase: RunResult, showReal: boolean): PieSliceItem[] {
@@ -303,9 +304,10 @@ export function buildCostPieSlices(baseCase: RunResult, showReal: boolean): PieS
     { label: '💸 Opportunity Cost (Forgone Return)', value: val(b.totalOpportunityCost), color: '#4338ca' },
     { label: '🔧 Routine Maintenance', value: val(b.maintenance), color: '#0284c7' },
     { label: '🛠️ Big-Ticket CapEx Reserve', value: val(b.capexReserve), color: '#0ea5e9' },
-    { label: '🏛️ Buying Tax (SDLT / LBTT / LTT)', value: val(b.upfrontTax), color: '#be123c' },
-    { label: '🚚 Moving, Legal & Selling Fees', value: val(b.upfrontLegalSurveyMove + b.futureMovesAndErc + b.exitSellingCosts), color: '#f43f5e' },
-    { label: '🏢 Leasehold, Ground Rent & Ext.', value: val(b.leaseholdCharges + b.groundRent + b.leaseExtensionCosts), color: '#7c3aed' },
+    { label: '🏛️ Buying Tax (SDLT / LBTT / LTT)', value: val(b.upfrontTax), color: '#be123c', oneOff: true },
+    { label: '🚚 Moving, Legal & Selling Fees', value: val(b.upfrontLegalSurveyMove + b.futureMovesAndErc + b.exitSellingCosts), color: '#f43f5e', oneOff: true },
+    { label: '🏢 Leasehold & Ground Rent', value: val(b.leaseholdCharges + b.groundRent), color: '#7c3aed' },
+    { label: '📜 Lease Extension Cost', value: val(b.leaseExtensionCosts), color: '#a855f7', oneOff: true },
     { label: '📄 Mortgage & Remortgage Fees', value: val(b.mortgageFees), color: '#9333ea' },
     { label: '🛡️ Buildings Insurance', value: val(b.buildingsInsurance), color: '#6366f1' },
     { label: '🧾 Council Tax Delta', value: val(b.councilTaxDelta), color: '#64748b' },
@@ -368,9 +370,16 @@ export const CostBreakdownPieChart: React.FC<{
         callbacks: {
           label: (ctx) => {
             const v = Number(ctx.parsed);
+            const slice = slices[ctx.dataIndex];
             const pct = (v / total) * 100;
             const perYr = v / Math.max(1, horizonYears);
             const perMo = perYr / 12;
+            if (slice?.oneOff) {
+              return [
+                `One-off total: ${fmtGBP(v)} (${pct.toFixed(1)}%)`,
+                `Spread equiv.: ${fmtGBP(perYr)}/yr · ${fmtGBP(perMo)}/mo`,
+              ];
+            }
             return [
               `Total: ${fmtGBP(v)} (${pct.toFixed(1)}%)`,
               `Avg: ${fmtGBP(perYr)}/yr · ${fmtGBP(perMo)}/mo`,
