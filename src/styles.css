@@ -274,6 +274,25 @@ body {
   box-shadow: var(--shadow-sm);
 }
 
+.segmented button.side-buy,
+.segmented button.side-rent {
+  border: 1px solid transparent;
+}
+
+.segmented button.side-buy.active {
+  background: var(--risk-bg);
+  color: var(--risk);
+  border-color: var(--risk-border);
+  box-shadow: none;
+}
+
+.segmented button.side-rent.active {
+  background: var(--buy-bg);
+  color: var(--buy);
+  border-color: var(--buy-border);
+  box-shadow: none;
+}
+
 .btn {
   display: inline-flex;
   align-items: center;

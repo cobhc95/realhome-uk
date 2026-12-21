@@ -186,6 +186,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 }) => {
   const [openModal, setOpenModal] = useState<ModalKey>(null);
   const [movingTab, setMovingTab] = useState<'buying' | 'selling'>('buying');
+  const [extraSides, setExtraSides] = useState<Record<string, 'buy' | 'rent'>>({});
 
   const taxPreview = calculatePurchaseTax(
     inputs.propertyPrice,
@@ -821,18 +822,23 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   ? `${fmtGBP(Math.abs(totalExtraBuyingMonthly))}/mo rent`
                   : '£0/mo diff'}
               </span>
-              {inputs.extraBuyingCosts.some((b) => b.enabled) && (
+              {inputs.extraBuyingCosts.some((b) => b.enabled || b.monthlyCost !== 0) && (
                 <button
                   type="button"
                   className="preset-pill"
                   style={{ fontSize: 10.5, padding: '2px 7px' }}
-                  onClick={() =>
+                  onClick={() => {
+                    setExtraSides({});
                     onChange({
-                      extraBuyingCosts: inputs.extraBuyingCosts.map((b) => ({ ...b, enabled: false })),
+                      extraBuyingCosts: inputs.extraBuyingCosts.map((b) => ({
+                        ...b,
+                        enabled: false,
+                        monthlyCost: 0,
+                      })),
                       enableCouncilTaxDelta: false,
                       councilTaxDeltaAnnual: 0,
-                    })
-                  }
+                    });
+                  }}
                 >
                   Clear
                 </button>
@@ -846,12 +852,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             {inputs.extraBuyingCosts.map((item) => {
-              const isRentSide = item.monthlyCost < 0;
+              const isRentSide =
+                item.monthlyCost < 0
+                  ? true
+                  : item.monthlyCost > 0
+                  ? false
+                  : extraSides[item.id] === 'rent';
               const absVal = Math.abs(item.monthlyCost);
               const setSigned = (val: number, rentSide: boolean) => {
                 const clean = Math.max(0, val);
+                setExtraSides((prev) => ({ ...prev, [item.id]: rentSide ? 'rent' : 'buy' }));
                 updateExtraBuying(item.id, {
-                  monthlyCost: rentSide ? -clean : clean,
+                  monthlyCost: clean === 0 ? 0 : rentSide ? -clean : clean,
                   enabled: clean > 0,
                 });
               };
@@ -876,24 +888,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       <div className="segmented" style={{ padding: 2 }}>
                         <button
                           type="button"
-                          style={{
-                            fontSize: 10.5,
-                            padding: '2px 7px',
-                            color: !isRentSide && item.enabled && absVal > 0 ? 'var(--risk)' : undefined,
-                          }}
-                          className={!isRentSide ? 'active' : ''}
+                          style={{ fontSize: 10.5, padding: '2px 7px' }}
+                          className={`side-buy ${!isRentSide ? 'active' : ''}`}
                           onClick={() => setSigned(absVal, false)}
                         >
                           Buy +
                         </button>
                         <button
                           type="button"
-                          style={{
-                            fontSize: 10.5,
-                            padding: '2px 7px',
-                            color: isRentSide && item.enabled && absVal > 0 ? 'var(--buy)' : undefined,
-                          }}
-                          className={isRentSide ? 'active' : ''}
+                          style={{ fontSize: 10.5, padding: '2px 7px' }}
+                          className={`side-rent ${isRentSide ? 'active' : ''}`}
                           onClick={() => setSigned(absVal, true)}
                         >
                           Rent +
